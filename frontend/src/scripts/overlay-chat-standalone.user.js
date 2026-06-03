@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Elastic Agent Chat Overlay (Standalone)
 // @namespace    https://elastic.co/demos
-// @version      1.3.4
-// @description  Direct Agent Builder connection - no backend required. Pre-configured for elastic.co homepage. Works with any Elastic Cloud deployment. Ready to use!
+// @version      1.4.0
+// @description  Direct Agent Builder connection - no backend required. Configure credentials via ./dev use-ootb or gh (see docs/OVERLAY_STANDALONE_GUIDE.md).
 // @author       Elastic Demo Team
 // @match        https://www.elastic.co/*
 // @run-at       document-end
@@ -11,7 +11,7 @@
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
-// @connect      demo-starter-ootb-data-c601a1.kb.us-east4.gcp.elastic.cloud
+// @connect      YOUR_KIBANA_HOSTNAME
 // ==/UserScript==
 
 /**
@@ -22,29 +22,28 @@
  *
  * SETUP:
  * 1. Install Tampermonkey browser extension
- * 2. Create a new script and paste this code
- * 3. ⚠️ REQUIRED: Edit line 14 to set your Kibana URL
- *    Change: // @connect demo-starter-ootb-data-c601a1.kb.us-east4.gcp.elastic.cloud
- *    To:     // @connect your-deployment.kb.your-region.your-provider.elastic.cloud
+ * 2. Fetch credentials (Elastic collaborators with repo access):
+ *      ./dev use-ootb
+ *    Or manually:
+ *      gh variable get OOTB_KIBANA_URL
+ *      gh variable get OOTB_READONLY_API_KEY
+ *    Copy KIBANA_URL and ELASTIC_API_KEY from backend/.env (see docs/OVERLAY_STANDALONE_GUIDE.md)
+ * 3. Create a new Tampermonkey script, paste this code, and set CONFIG (or use Tampermonkey menu)
+ * 4. ⚠️ REQUIRED: Edit the @connect line to your Kibana hostname (no https://)
  *    Example: // @connect my-cluster.kb.us-west1.gcp.elastic.cloud
- * 4. (Optional) Edit the @match directive (line 7) to change target domain
+ * 5. (Optional) Edit the @match directive (line 7) to change target domain
  *    Examples:
  *      @match https://www.elastic.co/      (homepage only - default)
  *      @match https://www.elastic.co/*     (all elastic.co pages)
  *      @match https://*.elastic.co/*       (all elastic.co subdomains)
- * 5. Navigate to elastic.co and click the chat button!
+ * 6. Navigate to a matching site and click the chat button!
  * 
  * @CONNECT DIRECTIVE (REQUIRED):
- * ⚠️ You MUST change line 14 to your own Kibana URL!
- * 
- * The @connect directive tells Tampermonkey which domains the script can connect to.
- * The default URL is an example - replace it with your actual Elastic Cloud Kibana URL.
- * 
- * How to find your Kibana URL:
- * - Go to https://cloud.elastic.co/deployments
- * - Click on your deployment
- * - Copy the Kibana URL (format: deployment-name.kb.region.provider.elastic.cloud)
- * - Replace the domain on line 14
+ * ⚠️ Replace YOUR_KIBANA_HOSTNAME on the @connect line with your Kibana hostname (no https://).
+ *
+ * Get the hostname from backend/.env after ./dev use-ootb, or from:
+ *   gh variable get OOTB_KIBANA_URL -R elastic/elastic-demo-starter
+ * Strip https:// and trailing slashes from the URL before pasting into @connect.
  * 
  * Why not use wildcards?
  * Tampermonkey's wildcard matching only supports ONE subdomain level (*.elastic.cloud).
@@ -67,16 +66,13 @@
     const CONFIG = {
         // ⚠️ REQUIRED: Replace with your Kibana URL
         // Example: https://your-deployment.kb.us-central1.gcp.cloud.es.io
-        kibanaUrl: GM_getValue('kibanaUrl', 'https://demo-starter-ootb-data-c601a1.kb.us-east4.gcp.elastic.cloud'),
+        kibanaUrl: GM_getValue('kibanaUrl', 'YOUR_KIBANA_URL'),
 
-        // ⚠️ REQUIRED: Replace with your Elastic API key
-        // Create one at: https://cloud.elastic.co/deployments -> Security -> API Keys
-        // Make sure it has Agent Builder permissions
-        apiKey: GM_getValue('apiKey', 'cHFJOEJad0JRS2pQSjFkWXhRVnY6OTlsWXkxbDU4akRVYlJCZzRhb0hsdw=='),
+        // ⚠️ REQUIRED: Elastic API key (read-only OOTB key from ./dev use-ootb or gh variable get OOTB_READONLY_API_KEY)
+        apiKey: GM_getValue('apiKey', 'YOUR_API_KEY'),
 
-        // ⚠️ REQUIRED: Replace with your Agent Builder agent ID
-        // Find it in Kibana: Machine Learning -> Agent Builder -> Your Agent -> Settings
-        agentId: GM_getValue('agentId', 'elastic-search-labs-assistant'),
+        // ⚠️ REQUIRED: Agent Builder agent ID (OOTB default: ootb-product-search)
+        agentId: GM_getValue('agentId', 'YOUR_AGENT_ID'),
 
         // Branding - customize these
         name: GM_getValue('chatName', 'Elastic Search Labs Assistant'),
@@ -1322,7 +1318,17 @@
         try {
             injectStyles();
             createWidget();
-            console.log('[Elastic Chat] Ready. Kibana:', CONFIG.kibanaUrl, 'Agent:', CONFIG.agentId);
+            if (CONFIG.kibanaUrl.includes('YOUR_') ||
+                CONFIG.apiKey.includes('YOUR_') ||
+                CONFIG.agentId.includes('YOUR_')) {
+                console.warn(
+                    '[Elastic Chat] Not configured. Run ./dev use-ootb (or gh variable get OOTB_*), ' +
+                    'then set Kibana URL, API key, and Agent ID via Tampermonkey menu or CONFIG defaults. ' +
+                    'See docs/OVERLAY_STANDALONE_GUIDE.md'
+                );
+            } else {
+                console.log('[Elastic Chat] Ready. Kibana:', CONFIG.kibanaUrl, 'Agent:', CONFIG.agentId);
+            }
         } catch (error) {
             console.error('[Elastic Chat] Failed to initialize:', error);
         }
