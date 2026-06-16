@@ -23,6 +23,8 @@ from .routes.analytics import router as analytics_router
 from .routes.audit import router as audit_router
 from .routes.branding import router as branding_router
 from .routes.geo_search import router as geo_search_router
+from .routes.context import router as context_router
+from .routes.intent import router as intent_router
 from .routes.mcp import router as mcp_router
 from .routes.search import router as search_router
 from .routes.search_fields import router as search_fields_router
@@ -78,6 +80,8 @@ app.include_router(visual_search_router, prefix="/api/visual-search", tags=["vis
 app.include_router(search_simple_router)
 app.include_router(search_router)
 app.include_router(search_fields_router)
+app.include_router(intent_router)
+app.include_router(context_router)
 app.include_router(analytics_router)
 app.include_router(profiles_router)
 app.include_router(tracking_router)

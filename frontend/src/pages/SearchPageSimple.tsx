@@ -7,6 +7,8 @@
  * - Faceted filter sidebar
  * - Pagination
  * - OTel click tracking
+ * - Query Inspector (collapsible ES query / retriever explorer)
+ * - Search copilot (intent-routed slide-in chat) when searchConfig.copilot.enabled
  * - Unconfigured index detection with warning banner
  * 
  * Removed features (see SearchPage.tsx for full version):
@@ -22,7 +24,6 @@ import type { ReactNode } from 'react';
 import { useCallback, useState, useEffect, useMemo } from 'react';
 import { recordClickEvent } from '../otel';
 import {
-  EuiPageTemplate,
   EuiFlexGroup,
   EuiFlexItem,
   EuiSpacer,
@@ -46,11 +47,28 @@ import {
   EuiToolTip,
 } from '@elastic/eui';
 import { SearchResultCard } from '../components/search/SearchResultCard';
+import { QueryInspector } from '../components/search/QueryInspector';
+import { SearchResultDetailView, type ResultDetailPresentation } from '../components/search/resultViewers';
+import {
+  CollapsedFacetRail,
+  CopilotRouteModeSelector,
+  DetectingIntentBanner,
+  IntentBadge,
+  SearchCopilotPanel,
+} from '../components/search/copilot';
+import { FacetedSearchLayout, SearchCopilotLayout } from '../layouts';
+import { useSearchCopilot } from '../hooks/useSearchCopilot';
+import { useProfileContext } from '../hooks/useProfileContext';
+import { useProfile } from '../profiles';
+import { collectClientContext } from '../services/collectClientContext';
 import { useSearchSimple } from '../hooks/useSearchSimple';
 import type { SearchHit } from '../hooks/useSearchSimple';
 import { searchConfig } from '../config/searchConfig';
 import type { SearchModeConfig, DemoPill } from '../config/searchConfig';
-import { resolveStrategyForMode } from '../config/searchStrategy';
+import {
+  SEARCH_STRATEGY_PRESETS,
+  strategyToApi,
+} from '../config/searchStrategy';
 
 interface FieldsConfig {
   index: string;
@@ -72,8 +90,10 @@ interface FieldsConfig {
 export interface SearchPageSimpleProps {
   /** Custom result card renderer. Replaces the default SearchResultCard. */
   renderResult?: (hit: SearchHit, options: { position: number; onClick: () => void; isConfigured: boolean }) => ReactNode;
-  /** Custom detail view. When set, clicking a result opens this view. Return null to use default click behavior. */
+  /** Custom detail view. Overrides the default flyout (ProductResultFlyout / GenericResultFlyout). */
   renderDetail?: (hit: SearchHit, onClose: () => void) => ReactNode;
+  /** Default detail presentation when renderDetail is not set */
+  detailPresentation?: ResultDetailPresentation;
   /** Custom empty state (before first search) */
   renderEmptyState?: () => ReactNode;
   /** Additional actions rendered in the header area (e.g., floating chat button) */
@@ -83,6 +103,7 @@ export interface SearchPageSimpleProps {
 export function SearchPageSimple({
   renderResult,
   renderDetail,
+  detailPresentation = 'flyout',
   renderEmptyState,
   headerActions,
 }: SearchPageSimpleProps = {}) {
@@ -92,13 +113,34 @@ export function SearchPageSimple({
   const [activeMode, setActiveMode] = useState<string>(searchModes[0]?.id ?? 'keyword');
   const activeModeConfig = searchModes.find(m => m.id === activeMode) ?? searchModes[0];
 
-  const getStrategy = useMemo(
-    () => () => resolveStrategyForMode(activeMode, searchConfig),
-    [activeMode],
+  const activeStrategy = useMemo(
+    () => strategyToApi(
+      activeModeConfig?.strategy ?? SEARCH_STRATEGY_PRESETS.keyword,
+      searchConfig,
+    ),
+    [activeModeConfig],
   );
 
-  // Active pills
-  const activePills: DemoPill[] = searchConfig.demoPills?.[activeMode] ?? [];
+  // Mode pills + shared agent pills (always shown when copilot is enabled)
+  const copilotEnabledForPills = Boolean(searchConfig.copilot?.enabled);
+  const modePills: DemoPill[] = searchConfig.demoPills?.[activeMode] ?? [];
+  const agentPills: DemoPill[] = copilotEnabledForPills
+    ? (searchConfig.demoPills?.agent ?? [])
+    : [];
+  const agentPillLabels = useMemo(
+    () => new Set(agentPills.map((p) => p.label)),
+    [agentPills],
+  );
+  const activePills: DemoPill[] = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: DemoPill[] = [];
+    for (const pill of [...modePills, ...agentPills]) {
+      if (seen.has(pill.label)) continue;
+      seen.add(pill.label);
+      merged.push(pill);
+    }
+    return merged;
+  }, [modePills, agentPills]);
 
   // Sort state (derive from config)
   const sortOptions = searchConfig.sortOptions ?? [];
@@ -114,9 +156,9 @@ export function SearchPageSimple({
     totalPages,
     loading,
     error,
-    warnings,
     aggregations,
     tookMs,
+    esQuery,
     filters,
     setQuery,
     search,
@@ -128,8 +170,7 @@ export function SearchPageSimple({
     clearFilters,
   } = useSearchSimple({
     pageSize: searchConfig.pageSize ?? 12,
-    getStrategy,
-    includeQuery: true,
+    strategy: activeStrategy,
   });
 
   const [searchInput, setSearchInput] = useState('');
@@ -165,31 +206,74 @@ export function SearchPageSimple({
   // Determine if search is properly configured
   const isConfigured = fieldsConfig?.configured ?? true;
 
+  const copilotConfig = searchConfig.copilot;
+  const copilotEnabled = Boolean(copilotConfig?.enabled);
+  const { profileId, isGuest, setProfile } = useProfile();
+  const profileContext = useProfileContext();
+  const [recentlyViewed, setRecentlyViewed] = useState<string[]>([]);
+
+  const runSearch = useCallback((q: string) => {
+    setSearchInput(q);
+    setQuery(q);
+    setHasSearched(true);
+    search({ query: q });
+  }, [setQuery, search]);
+
+  const copilot = useSearchCopilot({
+    enabled: copilotEnabled,
+    onSearch: runSearch,
+    contextProfile: copilotConfig?.contextProfile ?? 'default',
+    getClientContext: useCallback((query: string) => collectClientContext({
+      query,
+      profileId: isGuest ? null : profileId,
+      profileContext,
+      recentlyViewed,
+      activeFilters: Object.fromEntries(
+        Object.entries(filters).map(([k, v]) => [k, String(v)]),
+      ),
+      selectedResultId: detailHit?.id ?? null,
+    }), [isGuest, profileId, profileContext, recentlyViewed, filters, detailHit?.id]),
+  });
+
   // Handle search submission (use overrides to avoid stale closure)
   const handleSearch = useCallback(() => {
-    setQuery(searchInput);
-    setHasSearched(true);
-    search({ query: searchInput });
-  }, [searchInput, setQuery, search]);
+    if (copilotEnabled) {
+      void copilot.submitQuery(searchInput);
+      return;
+    }
+    runSearch(searchInput);
+  }, [copilotEnabled, copilot, searchInput, runSearch]);
 
   // Mode switching — re-run search with new mode
   const handleModeChange = useCallback((modeId: string) => {
     setActiveMode(modeId);
+    const mode = searchModes.find(m => m.id === modeId);
+    const nextStrategy = strategyToApi(
+      mode?.strategy ?? SEARCH_STRATEGY_PRESETS.keyword,
+      searchConfig,
+    );
     if (hasSearched) {
-      search({
-        query: searchInput || query,
-        strategy: resolveStrategyForMode(modeId, searchConfig),
-      });
+      search({ query: searchInput || query, strategy: nextStrategy });
     }
-  }, [hasSearched, searchInput, query, search]);
+  }, [hasSearched, searchInput, query, search, searchModes]);
 
-  // Demo pill click — set query and search
+  // Demo pill click — set query and search (agent pills seed persona + recently viewed)
   const handlePillClick = useCallback((pill: DemoPill) => {
-    setSearchInput(pill.query);
-    setQuery(pill.query);
-    setHasSearched(true);
-    search({ query: pill.query });
-  }, [setQuery, search]);
+    if (pill.profileId) {
+      setProfile(pill.profileId);
+    }
+    if (pill.recentlyViewed?.length) {
+      setRecentlyViewed(pill.recentlyViewed);
+    }
+    if (copilotEnabled) {
+      void copilot.submitQuery(pill.query, {
+        profileId: pill.profileId ?? (isGuest ? null : profileId),
+        recentlyViewed: pill.recentlyViewed ?? recentlyViewed,
+      });
+      return;
+    }
+    runSearch(pill.query);
+  }, [copilotEnabled, copilot, runSearch, setProfile, isGuest, profileId, recentlyViewed]);
 
   // Sort change
   const selectedSort = sortBy ? `${sortBy}:${sortDir}` : '_score:desc';
@@ -221,10 +305,17 @@ export function SearchPageSimple({
       price: hit?.source?.price as number,
       name: (hit?.source?.title ?? hit?.source?.name) as string,
     });
-    if (renderDetail && hit) {
+    if (hit) {
       setDetailHit(hit);
+      const title = (hit.source?.title ?? hit.source?.name) as string | undefined;
+      if (title) {
+        setRecentlyViewed((prev) => {
+          const next = [title, ...prev.filter((t) => t !== title)];
+          return next.slice(0, 5);
+        });
+      }
     }
-  }, [query, renderDetail]);
+  }, [query]);
 
   // Render facet filters from aggregations
   const renderFacets = () => {
@@ -453,171 +544,251 @@ export function SearchPageSimple({
     );
   };
 
-  return (
+  const pageTitle = `${searchConfig.pageTitle ?? 'Search'}${!isConfigured ? ' (Unconfigured)' : ''}`;
+
+  const modeToolbar = hasMultipleModes ? (
     <>
-      <EuiSpacer size="xxl" />
-      <EuiSpacer size="l" />
-      
-      <EuiPageTemplate restrictWidth={1400} panelled={false}>
-        <EuiPageTemplate.Section>
-          {/* Page Title */}
-          <EuiFlexGroup justifyContent="spaceBetween" alignItems="center">
+      <EuiFlexGroup gutterSize="xs" alignItems="center">
+        {searchModes.map((mode: SearchModeConfig) => (
+          <EuiFlexItem key={mode.id} grow={false}>
+            <EuiToolTip content={mode.tooltip}>
+              <EuiButtonIcon
+                iconType={mode.icon}
+                aria-label={mode.label}
+                color={activeMode === mode.id ? 'primary' : 'text'}
+                display={activeMode === mode.id ? 'fill' : 'empty'}
+                onClick={() => handleModeChange(mode.id)}
+                isDisabled={copilot.isCopilotActive}
+              />
+            </EuiToolTip>
+          </EuiFlexItem>
+        ))}
+      </EuiFlexGroup>
+      <EuiSpacer size="s" />
+    </>
+  ) : undefined;
+
+  const searchBarRow = (
+    <EuiFlexGroup>
+      <EuiFlexItem>
+        <EuiFieldSearch
+          placeholder={activeModeConfig?.placeholder ?? 'Search...'}
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          fullWidth
+          isClearable
+          disabled={copilot.isSubmitting || copilot.isCopilotActive}
+        />
+      </EuiFlexItem>
+      <EuiFlexItem grow={false}>
+        <EuiButton
+          fill
+          onClick={handleSearch}
+          isLoading={loading || copilot.isSubmitting}
+          isDisabled={copilot.isCopilotActive}
+        >
+          Search
+        </EuiButton>
+      </EuiFlexItem>
+    </EuiFlexGroup>
+  );
+
+  const demoPills = activePills.length > 0 ? (
+    <>
+      <EuiSpacer size="s" />
+      <EuiFlexGroup gutterSize="xs" wrap>
+        {activePills.map((pill) => {
+          const isAgentPill = agentPillLabels.has(pill.label);
+          return (
+          <EuiFlexItem key={pill.label} grow={false}>
+            <EuiBadge
+              color={isAgentPill ? 'accent' : 'hollow'}
+              iconType={isAgentPill ? 'discuss' : undefined}
+              onClick={() => handlePillClick(pill)}
+              onClickAriaLabel={isAgentPill ? `Ask assistant: ${pill.query}` : `Search: ${pill.query}`}
+              style={{ cursor: copilot.isCopilotActive ? 'not-allowed' : 'pointer', opacity: copilot.isCopilotActive ? 0.5 : 1 }}
+            >
+              {pill.label}
+            </EuiBadge>
+          </EuiFlexItem>
+          );
+        })}
+      </EuiFlexGroup>
+    </>
+  ) : undefined;
+
+  const resultsHeaderRow = (hasSearched || loading) && !error ? (
+    <EuiFlexGroup justifyContent="spaceBetween" alignItems="center" gutterSize="s" responsive={false}>
+      <EuiFlexItem grow={false}>
+        <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+          <EuiFlexItem grow={false}>
+            <EuiText size="s" color="subdued">
+              {loading ? (
+                <p>Searching…</p>
+              ) : total > 0 ? (
+                <p>
+                  Found <strong>{total.toLocaleString()}</strong> results
+                  {tookMs !== null && <> in {tookMs}ms</>}
+                  {!isConfigured && <> (showing raw JSON)</>}
+                </p>
+              ) : (
+                <p>No results found</p>
+              )}
+            </EuiText>
+          </EuiFlexItem>
+          {copilotEnabled && copilot.lastDetection && (
             <EuiFlexItem grow={false}>
-              <EuiTitle size="l">
-                <h1>{searchConfig.pageTitle ?? 'Search'} {!isConfigured && '(Unconfigured)'}</h1>
-              </EuiTitle>
+              <IntentBadge detection={copilot.lastDetection} />
             </EuiFlexItem>
-            {headerActions && (
-              <EuiFlexItem grow={false}>
-                {headerActions}
-              </EuiFlexItem>
-            )}
-          </EuiFlexGroup>
-          <EuiSpacer size="l" />
-
-          {/* Connection Error */}
-          {renderConnectionError()}
-
-          {/* Configuration Warning */}
-          {renderConfigWarning()}
-
-          {/* Mode toolbar (only when multiple modes) */}
-          {hasMultipleModes && (
-            <>
-              <EuiFlexGroup gutterSize="xs" alignItems="center">
-                {searchModes.map((mode: SearchModeConfig) => (
-                  <EuiFlexItem key={mode.id} grow={false}>
-                    <EuiToolTip content={mode.tooltip}>
-                      <EuiButtonIcon
-                        iconType={mode.icon}
-                        aria-label={mode.label}
-                        color={activeMode === mode.id ? 'primary' : 'text'}
-                        display={activeMode === mode.id ? 'fill' : 'empty'}
-                        onClick={() => handleModeChange(mode.id)}
-                      />
-                    </EuiToolTip>
-                  </EuiFlexItem>
-                ))}
-              </EuiFlexGroup>
-              <EuiSpacer size="s" />
-            </>
           )}
-
-          {/* Search Bar */}
-          <EuiFlexGroup>
-            <EuiFlexItem>
-              <EuiFieldSearch
-                placeholder={activeModeConfig?.placeholder ?? 'Search...'}
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                fullWidth
-                isClearable
+        </EuiFlexGroup>
+      </EuiFlexItem>
+      <EuiFlexItem grow={false}>
+        <EuiFlexGroup alignItems="center" gutterSize="s" responsive={false}>
+          <EuiFlexItem grow={false}>
+            <QueryInspector
+              query={esQuery}
+              results={results}
+              total={total}
+              tookMs={tookMs}
+              loading={loading}
+              mode="popover"
+              popoverPosition="downRight"
+            />
+          </EuiFlexItem>
+          {sortOptions.length > 0 && (
+            <EuiFlexItem grow={false}>
+              <EuiSelect
+                compressed
+                value={selectedSort}
+                onChange={handleSortChange}
+                options={sortOptions.map((opt) => ({
+                  value: `${opt.field}:${opt.direction}`,
+                  text: opt.label,
+                }))}
+                aria-label="Sort results"
+                disabled={copilot.isCopilotActive}
               />
             </EuiFlexItem>
-            <EuiFlexItem grow={false}>
-              <EuiButton fill onClick={handleSearch} isLoading={loading}>
-                Search
-              </EuiButton>
-            </EuiFlexItem>
-          </EuiFlexGroup>
+          )}
+        </EuiFlexGroup>
+      </EuiFlexItem>
+    </EuiFlexGroup>
+  ) : undefined;
 
-          {/* Demo pills */}
-          {activePills.length > 0 && (
-            <>
+  const detailPanel = detailHit ? (
+    renderDetail
+      ? renderDetail(detailHit, () => setDetailHit(null))
+      : (
+        <SearchResultDetailView
+          hit={detailHit}
+          onClose={() => setDetailHit(null)}
+          isConfigured={isConfigured}
+          presentation={detailPresentation}
+        />
+      )
+  ) : undefined;
+
+  const combinedHeaderActions = (
+    <EuiFlexGroup gutterSize="s" alignItems="center" responsive={false}>
+      {copilotEnabled && (
+        <EuiFlexItem grow={false}>
+          <CopilotRouteModeSelector
+            routeMode={copilot.routeMode}
+            onChange={copilot.setRouteMode}
+          />
+        </EuiFlexItem>
+      )}
+      {headerActions && <EuiFlexItem grow={false}>{headerActions}</EuiFlexItem>}
+    </EuiFlexGroup>
+  );
+
+  const greyedChromeStyle = copilot.isCopilotActive
+    ? { opacity: 0.45, pointerEvents: 'none' as const, transition: 'opacity 300ms ease' }
+    : undefined;
+
+  if (copilotEnabled && copilot.isSplit && copilotConfig) {
+    return (
+      <>
+        <SearchCopilotLayout
+          isSplit
+          resultsPanel={(
+            <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+              <EuiTitle size="xs">
+                <h2 style={{ margin: '0 0 8px' }}>{pageTitle}</h2>
+              </EuiTitle>
+              <div style={greyedChromeStyle}>
+                {modeToolbar}
+                {searchBarRow}
+                {demoPills}
+                <EuiSpacer size="m" />
+              </div>
+              {resultsHeaderRow}
               <EuiSpacer size="s" />
-              <EuiFlexGroup gutterSize="xs" wrap>
-                {activePills.map((pill) => (
-                  <EuiFlexItem key={pill.label} grow={false}>
-                    <EuiBadge
-                      color="hollow"
-                      onClick={() => handlePillClick(pill)}
-                      onClickAriaLabel={`Search: ${pill.query}`}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      {pill.label}
-                    </EuiBadge>
-                  </EuiFlexItem>
-                ))}
-              </EuiFlexGroup>
-            </>
-          )}
-
-          <EuiSpacer size="l" />
-
-          {hasSearched && warnings.length > 0 && (
-            <>
-              <EuiCallOut title="Search notice" color="warning" iconType="alert">
-                <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
-                  {warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </EuiCallOut>
-              <EuiSpacer size="m" />
-            </>
-          )}
-
-          {/* Results Header */}
-          {hasSearched && !loading && !error && (
-            <>
-              <EuiFlexGroup justifyContent="spaceBetween" alignItems="center">
-                <EuiFlexItem grow={false}>
-                  <EuiText size="s" color="subdued">
-                    {total > 0 ? (
-                      <p>
-                        Found <strong>{total.toLocaleString()}</strong> results
-                        {tookMs !== null && <> in {tookMs}ms</>}
-                        {!isConfigured && <> (showing raw JSON)</>}
-                      </p>
-                    ) : (
-                      <p>No results found</p>
-                    )}
-                  </EuiText>
-                </EuiFlexItem>
-                {sortOptions.length > 0 && (
-                  <EuiFlexItem grow={false}>
-                    <EuiSelect
-                      compressed
-                      value={selectedSort}
-                      onChange={handleSortChange}
-                      options={[
-                        ...sortOptions.map((opt) => ({
-                          value: `${opt.field}:${opt.direction}`,
-                          text: opt.label,
-                        })),
-                      ]}
-                      aria-label="Sort results"
-                    />
-                  </EuiFlexItem>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 8, overflow: 'hidden' }}>
+                {isConfigured && (
+                  <CollapsedFacetRail
+                    facetConfigs={searchConfig.facets ?? []}
+                    aggregations={aggregations}
+                    filters={filters}
+                    onFilterClick={(field, value) => {
+                      setFilter(field, value);
+                      search();
+                    }}
+                  />
                 )}
-              </EuiFlexGroup>
-              <EuiSpacer size="m" />
-            </>
+                <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
+                  {renderResults()}
+                </div>
+              </div>
+            </div>
           )}
+          chatPanel={(
+            <SearchCopilotPanel
+              config={copilotConfig}
+              sessionKey={copilot.chatSessionKey}
+              autoMessage={copilot.autoMessage}
+              onAutoMessageSent={copilot.clearAutoMessage}
+              onExit={copilot.exitCopilot}
+              activeQuery={query}
+              contextEnabled={copilot.contextEnabled}
+              onContextEnabledChange={copilot.setContextEnabled}
+              contextCards={copilot.contextCards}
+              contextAssembled={copilot.contextAssembled}
+              contextStatus={copilot.contextStatus}
+              contextLastRequest={copilot.contextLastRequest}
+            />
+          )}
+        />
+        {detailPanel}
+      </>
+    );
+  }
 
-          {/* Main Content: Sidebar + Results */}
-          <EuiFlexGroup>
-            {/* Filter Sidebar - only show if configured */}
-            {isConfigured && (
-              <EuiFlexItem grow={false} style={{ width: 250 }}>
-                <EuiFlexGroup direction="column" gutterSize="m">
-                  {renderFacets()}
-                </EuiFlexGroup>
-              </EuiFlexItem>
-            )}
-
-            {/* Results Grid */}
-            <EuiFlexItem>
-              {renderResults()}
-            </EuiFlexItem>
-          </EuiFlexGroup>
-        </EuiPageTemplate.Section>
-      </EuiPageTemplate>
-
-      {/* Detail overlay */}
-      {detailHit && renderDetail && renderDetail(detailHit, () => setDetailHit(null))}
-    </>
+  return (
+    <FacetedSearchLayout
+      title={pageTitle}
+      headerActions={combinedHeaderActions}
+      banners={(
+        <>
+          {renderConnectionError()}
+          {renderConfigWarning()}
+          {copilotEnabled && copilot.isDetecting && <DetectingIntentBanner />}
+        </>
+      )}
+      toolbar={modeToolbar}
+      searchBar={searchBarRow}
+      pills={demoPills}
+      resultsHeader={resultsHeaderRow}
+      sidebar={isConfigured ? (
+        <EuiFlexGroup direction="column" gutterSize="m">
+          {renderFacets()}
+        </EuiFlexGroup>
+      ) : null}
+      results={renderResults()}
+      detailPanel={detailPanel}
+    />
   );
 }
 
