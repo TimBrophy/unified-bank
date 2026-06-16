@@ -16,7 +16,7 @@ OTel Instrumentation:
 """
 
 import logging
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from opentelemetry import trace
@@ -70,6 +70,41 @@ class FacetRequest(BaseModel):
     size: int = Field(default=20, ge=1, le=100)
 
 
+class HybridStrategyConfig(BaseModel):
+    """Hybrid fusion settings — linear is the template default."""
+
+    fusion: Literal["linear", "rrf"] = "linear"
+    semantic_weight: float | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="0=all keyword, 100=all semantic (linear hybrid only)",
+    )
+
+
+class RerankStrategyConfig(BaseModel):
+    """Cross-encoder reranker wrapper — composes on any base retrieval."""
+
+    field: str = Field(..., description="Text field for text_similarity_reranker")
+    inference_endpoint: str | None = Field(
+        default=None,
+        description="Inference endpoint ID; falls back to RERANK_INFERENCE_ID env",
+    )
+    window_size: int | None = Field(default=None, ge=1, le=1000)
+
+
+class RetrieverStrategy(BaseModel):
+    """Composable retriever recipe — maps to RetrieverBuilder.build()."""
+
+    retrieval: Literal["keyword", "semantic", "hybrid"]
+    hybrid: HybridStrategyConfig | None = None
+    rerank: RerankStrategyConfig | None = None
+    semantic_field: str | None = Field(
+        default=None,
+        description="Override auto-discovered semantic_text field (e.g. jinaSemanticText)",
+    )
+
+
 class SearchRequest(BaseModel):
     """Search request parameters."""
 
@@ -83,11 +118,15 @@ class SearchRequest(BaseModel):
         default=None,
         description="Facet fields for aggregations. If provided, overrides server defaults.",
     )
+    strategy: RetrieverStrategy | None = Field(
+        default=None,
+        description="Preferred: composable retriever recipe (retrieval + optional hybrid/rerank). "
+        "See docs/SEARCH_MODES.md.",
+    )
     search_type: str = Field(
         default="auto",
-        description="Search strategy: 'keyword' (BM25 only), 'semantic' (semantic_text only), "
-        "'auto' or 'hybrid' (BM25 + semantic_text should clauses when semantic fields exist). "
-        "Other values fall through to the hybrid branch when semantic_text is present.",
+        description="Deprecated alias for strategy presets: keyword, semantic, hybrid, auto. "
+        "Ignored when strategy is provided.",
     )
     field_boosts: dict[str, float] | None = Field(
         default=None,
@@ -161,7 +200,10 @@ async def search(request: SearchRequest) -> SearchResponse:
         span.set_attribute("search.user_query", request.query)
         span.set_attribute("search.page", request.page)
         span.set_attribute("search.page_size", request.page_size)
-        span.set_attribute("search.search_type", request.search_type)
+        resolved = _resolve_strategy(request)
+        span.set_attribute("search.retrieval", resolved.retrieval)
+        if request.search_type:
+            span.set_attribute("search.search_type", request.search_type)
 
         try:
             es = get_es_client()
@@ -204,12 +246,16 @@ async def search(request: SearchRequest) -> SearchResponse:
                     buckets = response["aggregations"][field].get("buckets", [])
                     if buckets:
                         aggs[field] = [
-                            AggregationBucket(key=b["key"], doc_count=b["doc_count"])
+                            AggregationBucket(
+                                key=_coerce_bucket_key(b["key"]),
+                                doc_count=b["doc_count"],
+                            )
                             for b in buckets
                         ]
 
             logger.info(
-                f"Search: query='{request.query}' type={request.search_type} results={total} took={took_ms}ms"
+                f"Search: query='{request.query}' retrieval={resolved.retrieval} "
+                f"rerank={bool(resolved.rerank)} results={total} took={took_ms}ms"
             )
 
             return SearchResponse(
@@ -346,24 +392,83 @@ def _build_filter_clauses(filters: dict | None) -> list[dict]:
     return clauses
 
 
-def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
-    """Build an Elasticsearch query using the RetrieverBuilder.
+def _coerce_bucket_key(value: Any) -> str:
+    """Normalize ES terms bucket keys to strings (booleans/ints are common)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
-    Modes:
-    - keyword: standard retriever with multi_match (field boosts applied)
-    - semantic: standard retriever with semantic query on semantic_text field
-    - hybrid / auto: linear retriever combining text + semantic retrievers;
-      semantic_weight (0-100) maps to 0.0-1.0 linear weights
-    """
+
+def _resolve_strategy(request: SearchRequest) -> RetrieverStrategy:
+    """Resolve composable strategy from explicit strategy or legacy search_type."""
+    if request.strategy is not None:
+        return request.strategy
+
     search_type = request.search_type or "auto"
+    semantic_weight = (
+        request.semantic_weight if request.semantic_weight is not None else 50.0
+    )
+
+    if search_type == "keyword":
+        return RetrieverStrategy(retrieval="keyword")
+    if search_type == "semantic":
+        return RetrieverStrategy(retrieval="semantic")
+    # hybrid, auto, and unknown ids default to linear hybrid
+    return RetrieverStrategy(
+        retrieval="hybrid",
+        hybrid=HybridStrategyConfig(fusion="linear", semantic_weight=semantic_weight),
+    )
+
+
+def _build_reranker_config(
+    request: SearchRequest, strategy: RetrieverStrategy
+) -> dict[str, Any] | None:
+    """Build reranker_config for RetrieverBuilder, or None if unavailable."""
+    if not strategy.rerank:
+        return None
+
+    model_id = strategy.rerank.inference_endpoint or settings.RERANK_INFERENCE_ID
+    if not model_id:
+        logger.warning(
+            "Rerank requested but no inference_endpoint or RERANK_INFERENCE_ID configured; "
+            "skipping rerank layer"
+        )
+        return None
+
+    return {
+        "field": strategy.rerank.field,
+        "model_id": model_id,
+        "model_text": request.query,
+        "window_size": strategy.rerank.window_size or 100,
+    }
+
+
+def _hybrid_weights(
+    strategy: RetrieverStrategy, request: SearchRequest
+) -> tuple[float, float]:
+    """Return (text_weight, semantic_weight) as 0.0-1.0 floats for linear hybrid."""
+    raw = 50.0
+    if strategy.hybrid and strategy.hybrid.semantic_weight is not None:
+        raw = strategy.hybrid.semantic_weight
+    elif request.semantic_weight is not None:
+        raw = request.semantic_weight
+    sem_weight = round(raw / 100.0, 3)
+    text_weight = round(1.0 - sem_weight, 3)
+    return text_weight, sem_weight
+
+
+def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
+    """Build an Elasticsearch query using RetrieverBuilder and a composable strategy."""
+    strategy = _resolve_strategy(request)
     search_fields = _build_search_fields(request.field_boosts)
     filter_clauses = _build_filter_clauses(request.filters)
 
-    # Resolve facets for aggregations
     facet_config = request.facets if request.facets else SEARCH_CONFIG["facets"]
     facets_for_builder = [
-        {"field": (f.field if hasattr(f, "field") else f["field"]),
-         "size": (f.size if hasattr(f, "size") else f.get("size", 20))}
+        {
+            "field": (f.field if hasattr(f, "field") else f["field"]),
+            "size": (f.size if hasattr(f, "size") else f.get("size", 20)),
+        }
         for f in facet_config
     ]
 
@@ -375,63 +480,60 @@ def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
 
     ruleset_id = SEARCH_CONFIG.get("queryRulesRulesetId")
     ruleset_ids = [ruleset_id] if (ruleset_id and request.query and request.query.strip()) else None
+    reranker_config = _build_reranker_config(request, strategy)
 
-    # Discover semantic fields only when needed
-    semantic_fields = _get_semantic_fields(es, index) if search_type != "keyword" else []
-    # Use the first semantic_text field found (mapping insertion order)
-    semantic_field = semantic_fields[0] if semantic_fields else None
+    common_kwargs: dict[str, Any] = {
+        "query": request.query,
+        "filters": filter_clauses,
+        "page": request.page,
+        "page_size": request.page_size,
+        "sort_by": request.sort_by,
+        "sort_dir": request.sort_dir,
+        "ruleset_ids": ruleset_ids,
+        "reranker_config": reranker_config,
+    }
 
-    # Semantic weight: UI is 0-100, builder expects 0.0-1.0
-    raw_weight = (request.semantic_weight if request.semantic_weight is not None else 50.0) / 100.0
-    text_weight = round(1.0 - raw_weight, 3)
-    sem_weight = round(raw_weight, 3)
+    retrieval = strategy.retrieval
+    needs_semantic = retrieval in ("semantic", "hybrid")
+    semantic_fields = _get_semantic_fields(es, index) if needs_semantic else []
+    semantic_field = strategy.semantic_field
+    if needs_semantic and not semantic_field:
+        semantic_field = semantic_fields[0] if semantic_fields else None
 
-    if search_type == "semantic":
+    if retrieval == "semantic":
         if not semantic_field:
-            logger.warning(f"search_type='semantic' but no semantic_text fields found in '{index}'")
+            logger.warning(
+                f"strategy.retrieval='semantic' but no semantic_text fields in '{index}'"
+            )
             return {"query": {"match_none": {}}, "from": 0, "size": request.page_size}
-        # Pass the real query through so query rules (match_criteria.query_string)
-        # can still match in pure-semantic mode, but suppress the text retriever
-        # via disable_text_retriever so only the semantic retriever scores docs.
         return builder.build(
-            query=request.query,
             disable_text_retriever=True,
-            filters=filter_clauses,
-            page=request.page,
-            page_size=request.page_size,
-            sort_by=request.sort_by,
-            sort_dir=request.sort_dir,
-            ruleset_ids=ruleset_ids,
             semantic_config={"field": semantic_field, "query": request.query},
+            **common_kwargs,
         )
 
-    elif search_type in ("hybrid", "auto") and semantic_field:
+    if retrieval == "hybrid":
+        if not semantic_field:
+            logger.warning(
+                f"strategy.retrieval='hybrid' but no semantic_text fields — falling back to keyword"
+            )
+            return builder.build(**common_kwargs)
+
+        text_weight, sem_weight = _hybrid_weights(strategy, request)
+        fusion = (strategy.hybrid.fusion if strategy.hybrid else "linear") or "linear"
+        use_linear = fusion != "rrf"
+
+        hybrid_config: dict[str, Any] = {
+            "semantic_weight": sem_weight,
+            "text_weight": text_weight,
+            "use_linear": use_linear,
+        }
+
         return builder.build(
-            query=request.query,
-            filters=filter_clauses,
-            page=request.page,
-            page_size=request.page_size,
-            sort_by=request.sort_by,
-            sort_dir=request.sort_dir,
-            ruleset_ids=ruleset_ids,
             semantic_config={"field": semantic_field, "query": request.query},
-            hybrid_config={
-                "semantic_weight": sem_weight,
-                "text_weight": text_weight,
-                "use_linear": True,
-            },
+            hybrid_config=hybrid_config,
+            **common_kwargs,
         )
 
-    else:
-        # keyword mode (or hybrid with no semantic fields → degrade gracefully)
-        if search_type == "hybrid" and not semantic_field:
-            logger.warning(f"search_type='hybrid' but no semantic_text fields — falling back to keyword")
-        return builder.build(
-            query=request.query,
-            filters=filter_clauses,
-            page=request.page,
-            page_size=request.page_size,
-            sort_by=request.sort_by,
-            sort_dir=request.sort_dir,
-            ruleset_ids=ruleset_ids,
-        )
+    # keyword (BM25 / multi_match)
+    return builder.build(**common_kwargs)
