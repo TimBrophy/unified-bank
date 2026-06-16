@@ -65,10 +65,14 @@
 | ConversationList | `components/audit/ConversationList.tsx` | Production | Conversation list with agent filter and search |
 | ConversationDetail | `components/audit/ConversationDetail.tsx` | Production | Full conversation view with reasoning and tool calls |
 
-### Layout (`components/layout/`)
+### Layout (`layouts/` + `components/layout/`)
 
 | Component | Path | Status | Notes |
 |-----------|------|--------|-------|
+| DetailFlyout | `layouts/DetailFlyout.tsx` | Working | Reusable EuiFlyout shell for master-detail (search, geo, docs) |
+| FacetedSearchLayout | `layouts/FacetedSearchLayout.tsx` | Working | Slot-based search page: sidebar, results, detail panel — see `docs/LAYOUT_CATALOG.md` |
+| SearchCopilotLayout | `layouts/SearchCopilotLayout.tsx` | Working | Slide-in agent chat beside search results |
+| CopilotRouteModeSelector | `components/search/copilot/CopilotRouteModeSelector.tsx` | Working | Search / Auto / Chat routing toggle in copilot header |
 | Layout | `components/layout/Layout.tsx` | Production | Root layout wrapper with AppHeader, route outlet, and fixed header offset |
 | AppHeader | `components/layout/AppHeader.tsx` | Production | Main nav with brand switcher and theme toggle |
 | AppHeaderSimple | `components/layout/AppHeaderSimple.tsx` | Production | Simplified header variant |
@@ -108,9 +112,18 @@
 | Component | Path | Status | Notes |
 |-----------|------|--------|-------|
 | SearchResultCard | `components/search/SearchResultCard.tsx` | Production | Product card with generic JSON fallback |
-| ProductDetailModal | `components/search/ProductDetailModal.tsx` | Working | Generic product detail modal for search and visual search |
+| SearchResultDetailView | `components/search/resultViewers/SearchResultDetailView.tsx` | Working | Default detail router — ProductResultFlyout or GenericResultFlyout |
+| ProductResultFlyout | `components/search/resultViewers/ProductResultFlyout.tsx` | Working | Config-driven product detail flyout (SearchPageSimple default) |
+| GenericResultFlyout | `components/search/resultViewers/GenericResultFlyout.tsx` | Working | Raw JSON + highlights flyout for unconfigured indexes |
+| ProductDetailContent | `components/search/resultViewers/ProductDetailContent.tsx` | Working | Shared detail body for flyout and modal |
+| ProductDetailModal | `components/search/ProductDetailModal.tsx` | Working | Modal variant — used by VisualSearchPage; prefer flyout for search |
 | QueryTuningPanel | `components/search/QueryTuningPanel.tsx` | Working | Field boost sliders + hybrid semantic-weight slider; re-runs search on every change |
-| QueryInspector | `components/search/QueryInspector.tsx` | Working | Collapsible ES query debugger with tree/raw views and copy-to-clipboard; modal full-screen mode |
+| QueryInspector | `components/search/QueryInspector.tsx` | Production | Subtle popover icon on SearchPageSimple; Query + Results tabs, tree/raw JSON, full-screen modal; `inline` mode for lab layouts |
+| SearchCopilotPanel | `components/search/copilot/SearchCopilotPanel.tsx` | Working | Agent chat panel in search copilot split view |
+| ContextBuildSummary | `components/search/copilot/ContextBuildSummary.tsx` | Working | Streaming context pack cards before agent call; see `docs/AGENT_CONTEXT_PACK.md` |
+| DetectingIntentBanner | `components/search/copilot/DetectingIntentBanner.tsx` | Working | Spinner while intent detection runs |
+| IntentBadge | `components/search/copilot/IntentBadge.tsx` | Working | Shows direct search vs agent chat routing decision |
+| CollapsedFacetRail | `components/search/copilot/CollapsedFacetRail.tsx` | Working | Minimized facet rail when copilot chat is open |
 | SearchSummaryBanner | `components/search/SearchSummaryBanner.tsx` | Working | Streaming AI summary banner above results (Google AI Overview style); calls `/api/search/summarise` |
 
 ### Voice (`components/voice/`)
@@ -180,6 +193,7 @@
 |--------|------|--------|-------|
 | AgentPersona types + DEFAULT_PERSONA | `config/agentPersona.ts` | Production | `AgentPersona`, `AgentMode`, `AvatarStyle` types + generic default persona; demos extend with their own persona object |
 | Browser tool types | `types/browserTools.ts` | Production | `BrowserApiTool`, `BrowserToolInvocation`, `BrowserToolHandlerMap`, `DispatchOptions` — the full browser tools type system |
+| ToolCallsPanel | `components/chat/ToolCallsPanel.tsx` | Working | Collapsible tool-call inspector; persists after response |
 | Chat browser tools | `config/chatBrowserTools.ts` | Production | `SHOW_SOURCE_LINKS_BROWSER_TOOL` definition, payload parser, and context strings for the Sources panel pattern |
 
 > **Browser tools framework docs**: `docs/BROWSER_TOOLS.md` — quick start, tool ID normalisation, error containment, and debug console API.
@@ -203,7 +217,9 @@
 | Geo Search | `routes/geo_search.py` | `/api/geo` | Working | Nearby, bounding box, aggregations, vector tiles, delivery zone check |
 | Voice | `routes/voice.py` | `/api/voice` | Working | Google Cloud TTS synthesis, voice presets, health check endpoint |
 | Workflows | `routes/workflows.py` | `/api/workflows` | Working | Proxy to Kibana Workflows Management API |
-| Profiles | `routes/profiles.py` | `/api/profiles` | Working | Demo persona API with hot-reload |
+| Profiles | `routes/profiles.py` | `/api/profiles` | Working | Demo persona API — ES index or JSON fallback |
+| Intent detection | `routes/intent.py` | `/api/intent` | Working | Search vs agent routing for search copilot |
+| Context pack | `routes/context.py` | `/api/context` | Working | Pre-build agent context from ES before chat |
 | Visual Search | `routes/visual_search.py` | `/api/visual-search` | Working | Jina CLIP v2 text/image kNN search |
 | Agent Management | `routes/agent_management.py` | `/api/agent` | Production | CRUD proxy for Agent Builder agents and tools |
 | Agno Demo | `routes/agno_demo.py` | `/api/agno` | Experimental | Agno framework POC |

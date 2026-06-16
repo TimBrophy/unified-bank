@@ -9,9 +9,13 @@ import { useState, useCallback, useRef } from 'react'
 import { streamAgentMessage, getErrorMessage, NormalizedEvent } from '../services/agentApi'
 import type { BrowserToolInvocation, BrowserApiTool } from '../types/browserTools'
 import { normalizeToolId, getBrowserToolParams } from '../config/browserToolDispatch'
+import { isRawToolCallId } from '../utils/agentToolDisplay'
 
 export interface ToolCall {
+  /** Opaque tool_call_id from Agent Builder (e.g. call_4653974) */
   id: string
+  /** Human-readable tool_id / tool_name when available */
+  name?: string
   params: Record<string, unknown>
   status: 'pending' | 'complete' | 'error'
   result?: unknown
@@ -45,9 +49,15 @@ interface UseAgentChatReturn {
   messages: Message[]
   isLoading: boolean
   conversationId: string | undefined
-  sendMessage: (content: string) => Promise<void>
+  sendMessage: (content: string, options?: SendMessageOptions) => Promise<void>
   cancelStream: () => void
   resetConversation: () => void
+}
+
+export interface SendMessageOptions {
+  /** Pre-assembled context pack — injected once on first message */
+  systemPrompt?: string | null
+  contextEnabled?: boolean
 }
 
 /**
@@ -81,8 +91,14 @@ export function useAgentChat({
   /**
    * Send a message and stream the response.
    */
-  const sendMessage = useCallback(async (content: string) => {
+  const sendMessage = useCallback(async (
+    content: string,
+    options?: SendMessageOptions,
+  ) => {
     if (!content.trim()) return
+
+    const useSystemPrompt = options?.systemPrompt ?? null
+    const useContextEnabled = Boolean(options?.contextEnabled && useSystemPrompt)
 
     // Add user message immediately
     const userMsg: Message = {
@@ -110,7 +126,7 @@ export function useAgentChat({
     const abortController = new AbortController()
     abortRef.current = abortController
 
-    const shouldSendProfile = !profileSentRef.current && !!profileContext
+    const shouldSendProfile = !profileSentRef.current && !!profileContext && !useContextEnabled
 
     try {
       await streamAgentMessage(
@@ -127,20 +143,25 @@ export function useAgentChat({
             if (msg.id !== assistantId) return msg
 
             switch (event.type) {
-              case 'reasoning':
+              case 'reasoning': {
+                const step = event.data.reasoning as string
+                // Agent Builder sometimes emits raw call_* ids as reasoning lines
+                if (isRawToolCallId(step)) return msg
                 return {
                   ...msg,
-                  reasoning: [
-                    ...(msg.reasoning || []),
-                    event.data.reasoning as string,
-                  ],
+                  reasoning: [...(msg.reasoning || []), step],
                 }
+              }
 
               case 'tool_call': {
-                const toolName = event.data.tool_id as string | undefined
-                const callId = event.data.tool_call_id as string | undefined
-                const toolId = toolName || callId || ''
+                const toolName = (
+                  event.data.tool_id ||
+                  event.data.tool_name ||
+                  event.data.name
+                ) as string | undefined
+                const callId = (event.data.tool_call_id as string | undefined) || `tool-${Date.now()}`
                 const rawParams = (event.data.params || event.data.arguments || {}) as Record<string, unknown>
+                const resolvedName = toolName && !isRawToolCallId(toolName) ? toolName : undefined
 
                 if (toolName && onBrowserToolCall && (toolName.startsWith('browser_') || toolName.startsWith('browser.'))) {
                   const invocation: BrowserToolInvocation = {
@@ -154,26 +175,47 @@ export function useAgentChat({
                   } catch { /* sync fire-and-forget */ }
                 }
 
-                return {
-                  ...msg,
-                  toolCalls: [
-                    ...(msg.toolCalls || []),
-                    {
-                      id: callId || toolId,
-                      params: rawParams,
-                      status: 'pending' as const,
-                    },
-                  ],
+                const tools = [...(msg.toolCalls || [])]
+                const existingIdx = tools.findIndex(t => t.id === callId)
+                const entry: ToolCall = {
+                  id: callId,
+                  name: resolvedName || tools[existingIdx]?.name,
+                  params: rawParams,
+                  status: 'pending',
                 }
+                if (existingIdx >= 0) {
+                  tools[existingIdx] = { ...tools[existingIdx], ...entry }
+                } else {
+                  tools.push(entry)
+                }
+
+                return { ...msg, toolCalls: tools }
               }
 
               case 'tool_result': {
+                const callId = event.data.tool_call_id as string | undefined
+                const resultToolName = (
+                  event.data.tool_id ||
+                  event.data.tool_name ||
+                  event.data.name
+                ) as string | undefined
                 const tools = [...(msg.toolCalls || [])]
-                const lastTool = tools[tools.length - 1]
-                if (lastTool) {
-                  lastTool.status = 'complete'
-                  lastTool.result = event.data.result || event.data.output
+                const idx = callId
+                  ? tools.findIndex(t => t.id === callId)
+                  : tools.length - 1
+
+                if (idx >= 0) {
+                  const resolvedName = resultToolName && !isRawToolCallId(resultToolName)
+                    ? resultToolName
+                    : tools[idx].name
+                  tools[idx] = {
+                    ...tools[idx],
+                    name: resolvedName,
+                    status: 'complete',
+                    result: event.data.result ?? event.data.output ?? event.data.results,
+                  }
                 }
+
                 return { ...msg, toolCalls: tools }
               }
 
@@ -209,6 +251,8 @@ export function useAgentChat({
         shouldSendProfile ? profileContext : null,
         modeContext || null,
         agentId || null,
+        useSystemPrompt,
+        useContextEnabled,
       )
 
       if (shouldSendProfile) {

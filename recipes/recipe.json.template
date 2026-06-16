@@ -1,0 +1,46 @@
+{
+  "recipeId": "vertical-name",
+  "name": "Human Readable Scenario Name",
+  "vertical": "retail|healthcare|finserv|public-sector|technology|telecom",
+  "description": "A brief description of what this vertical scenario demonstrates.",
+  "dataset": {
+    "name": "dataset-identifier",
+    "indices": [
+      {
+        "name": "index_name_in_elasticsearch",
+        "mappingFile": "./dataset/mappings.json",
+        "sourceDataFile": "./dataset/data.json.gz"
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": "agent-id-override",
+      "name": "Agent Persona Name",
+      "systemPromptFile": "./agents/system_prompt.txt",
+      "tools": [
+        "index_search:index_name_in_elasticsearch",
+        "esql",
+        "workflow"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "path": "/demo-page-route",
+      "component": "ReactComponentName",
+      "label": "Menu Item Label",
+      "icon": "euiIconCacheName"
+    }
+  ],
+  "homeConfig": {
+    "heroTitle": "Branded Welcome Title",
+    "heroSubtitle": "Branded subtitle describing the vertical experience.",
+    "categories": [
+      {
+        "name": "Category Label",
+        "image": "category-thumbnail.jpg"
+      }
+    ]
+  }
+}

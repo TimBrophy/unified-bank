@@ -20,8 +20,12 @@ import {
   EuiText,
 } from '@elastic/eui'
 import type { BrowserApiTool, BrowserToolInvocation } from '../../types/browserTools'
-import { useAgentChat, Message } from '../../hooks/useAgentChat'
+import { useAgentChat, Message, SendMessageOptions } from '../../hooks/useAgentChat'
+import { useAutoFirstMessage } from '../../hooks/useAutoFirstMessage'
+import type { AssembledContext, ContextBuildStatus, ContextCard } from '../../types/context'
+import type { BuildContextRequest } from '../../hooks/useContextBuilder'
 import { MessageBubble } from './MessageBubble'
+import { ContextBuildSummary } from '../search/copilot/ContextBuildSummary'
 import { ChatInput } from './ChatInput'
 import { SuggestionChips, Suggestion } from './SuggestionChips'
 import { AgentEmptyState } from './AgentEmptyState'
@@ -54,6 +58,24 @@ export interface ChatContainerProps {
   agentId?: string | null
   /** Custom empty state component (replaces default AgentEmptyState) */
   emptyState?: React.ReactNode
+  /** Hide the built-in header (e.g. when embedded in SearchCopilotPanel) */
+  hideHeader?: boolean
+  /** Fill parent height without min/max viewport constraints */
+  embedded?: boolean
+  /** Auto-send once on mount (search copilot first message) */
+  initialMessage?: string | null
+  /** Called after initialMessage is sent */
+  onInitialMessageSent?: () => void
+  /** Wait for context pack before sending pendingFirstMessage */
+  waitForContext?: boolean
+  pendingFirstMessage?: string | null
+  contextBuildStatus?: ContextBuildStatus
+  contextAssembled?: AssembledContext | null
+  contextEnabled?: boolean
+  contextLastRequest?: BuildContextRequest | null
+  onPendingFirstMessageSent?: () => void
+  contextCards?: ContextCard[]
+  onContextEnabledChange?: (enabled: boolean) => void
 }
 
 /** Ref handle for external control of the chat */
@@ -82,6 +104,19 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
   modeContext,
   agentId,
   emptyState,
+  hideHeader = false,
+  embedded = false,
+  initialMessage,
+  onInitialMessageSent,
+  waitForContext = false,
+  pendingFirstMessage,
+  contextBuildStatus = 'idle',
+  contextAssembled = null,
+  contextEnabled = false,
+  contextLastRequest = null,
+  onPendingFirstMessageSent,
+  contextCards = [],
+  onContextEnabledChange,
 }, ref) {
   const {
     messages,
@@ -104,6 +139,41 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
     resetConversation,
     isLoading,
   }), [sendMessage, resetConversation, isLoading])
+
+  const initialMessageSentRef = useRef(false)
+
+  const handleContextGatedSend = useCallback(
+    (text: string, systemPrompt: string | null) => {
+      const options: SendMessageOptions | undefined =
+        systemPrompt && contextEnabled
+          ? { systemPrompt, contextEnabled: true }
+          : undefined
+      void sendMessage(text, options)
+      onPendingFirstMessageSent?.()
+    },
+    [sendMessage, contextEnabled, onPendingFirstMessageSent],
+  )
+
+  useAutoFirstMessage({
+    status: contextBuildStatus,
+    assembled: contextAssembled,
+    lastRequest: contextLastRequest,
+    contextEnabled,
+    messageCount: messages.filter((m) => m.id !== 'welcome').length,
+    onSend: waitForContext ? handleContextGatedSend : () => {},
+  })
+
+  useEffect(() => {
+    initialMessageSentRef.current = false
+  }, [initialMessage, greeting, pendingFirstMessage])
+
+  useEffect(() => {
+    if (waitForContext) return
+    if (!initialMessage?.trim() || initialMessageSentRef.current) return
+    initialMessageSentRef.current = true
+    void sendMessage(initialMessage.trim())
+    onInitialMessageSent?.()
+  }, [waitForContext, initialMessage, sendMessage, onInitialMessageSent])
 
   const messagesContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -144,16 +214,17 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        minHeight: '500px',
-        maxHeight: '80vh',
+        minHeight: embedded ? 0 : '500px',
+        maxHeight: embedded ? 'none' : '80vh',
         background: 'var(--euiColorEmptyShade)',
-        borderRadius: '16px',
-        boxShadow: '0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04)',
+        borderRadius: embedded ? 0 : '16px',
+        boxShadow: embedded ? 'none' : '0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04)',
         overflow: 'hidden',
-        border: '1px solid var(--euiColorLightShade)',
+        border: embedded ? 'none' : '1px solid var(--euiColorLightShade)',
       }}
     >
       {/* Header */}
+      {!hideHeader && (
       <div
         style={{
           padding: '16px 20px',
@@ -226,6 +297,7 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
           </EuiFlexItem>
         </EuiFlexGroup>
       </div>
+      )}
 
       {/* Messages Area */}
       <div
@@ -240,6 +312,19 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
           padding: '20px',
         }}
       >
+        {waitForContext && contextEnabled && contextBuildStatus !== 'idle' && (
+          <>
+            <ContextBuildSummary
+              cards={contextCards}
+              assembled={contextAssembled}
+              status={contextBuildStatus}
+              contextEnabled={contextEnabled}
+              onContextEnabledChange={onContextEnabledChange}
+            />
+            <EuiSpacer size="s" />
+          </>
+        )}
+
         {messages.length === 0 ? (
           emptyState || <AgentEmptyState onSelect={sendMessage} />
         ) : (

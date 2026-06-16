@@ -15,6 +15,7 @@ import {
   EuiLoadingSpinner,
 } from '@elastic/eui'
 import { ToolCall } from '../../hooks/useAgentChat'
+import { formatToolDisplayName } from '../../utils/agentToolDisplay'
 
 interface ToolCallCardProps {
   tool: ToolCall
@@ -49,6 +50,7 @@ export function ToolCallCard({ tool }: ToolCallCardProps) {
   }
 
   const status = statusConfig[tool.status]
+  const displayName = formatToolDisplayName(tool.name, tool.id)
   const hasParams = tool.params && Object.keys(tool.params).length > 0
   const hasResult = tool.result !== undefined && tool.result !== null
   const hasDetails = hasParams || hasResult
@@ -107,14 +109,24 @@ export function ToolCallCard({ tool }: ToolCallCardProps) {
           
           <EuiFlexItem grow={true}>
             <EuiText size="xs">
-              <code style={{ 
-                fontFamily: 'var(--euiFontFamilyCode)',
+              <span style={{
                 fontSize: '12px',
                 color: 'var(--euiTextColor)',
                 fontWeight: 500,
               }}>
-                {tool.id}
-              </code>
+                {displayName}
+              </span>
+              {tool.name && tool.id !== tool.name && (
+                <span style={{
+                  display: 'block',
+                  fontSize: '10px',
+                  color: 'var(--euiTextSubduedColor)',
+                  fontFamily: 'var(--euiFontFamilyCode)',
+                  marginTop: '2px',
+                }}>
+                  {tool.id}
+                </span>
+              )}
             </EuiText>
           </EuiFlexItem>
           

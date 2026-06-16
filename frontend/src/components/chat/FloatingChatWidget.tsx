@@ -30,6 +30,7 @@ import {
   useEuiTheme,
 } from '@elastic/eui'
 import { useAgentChat, Message } from '../../hooks/useAgentChat'
+import { formatToolDisplayName } from '../../utils/agentToolDisplay'
 import { useBrand } from '../providers/BrandedThemeProvider'
 
 /** Suggestion prompt shown when no messages yet */
@@ -678,7 +679,7 @@ function MessageBubble({
                   }}
                 >
                   <span>{tool.status === 'pending' ? '⏳' : '✓'}</span>
-                  {tool.id}
+                  {formatToolDisplayName(tool.name, tool.id)}
                 </li>
               ))}
             </ul>
