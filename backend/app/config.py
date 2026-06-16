@@ -54,6 +54,8 @@ class Settings:
 
     # Search Configuration
     SEARCH_INDEX: str = _config("SEARCH_INDEX", default="ootb-products")
+    # Cross-encoder reranker inference endpoint (e.g. .jina-reranker-v3)
+    RERANK_INFERENCE_ID: str = _config("RERANK_INFERENCE_ID", default="")
 
     # Visual Search (Jina CLIP v2 for text-to-image / image-to-image kNN)
     VISUAL_SEARCH_INDEX: str = _config("VISUAL_SEARCH_INDEX", default="products")
@@ -63,6 +65,16 @@ class Settings:
     LLM_PROXY_URL: str = _config("LLM_PROXY_URL", default="")
     LLM_PROXY_API_KEY: str = _config("LLM_PROXY_API_KEY", default="")
     LLM_PROXY_MODEL: str = _config("LLM_PROXY_MODEL", default="gpt-4")
+
+    # Search copilot intent detection (heuristics | llm | classifier)
+    INTENT_DETECT_MODE: str = _config("INTENT_DETECT_MODE", default="heuristics")
+    # Future: Elasticsearch inference endpoint ID for trained classifier models
+    INTENT_CLASSIFIER_ENDPOINT: str = _config("INTENT_CLASSIFIER_ENDPOINT", default="")
+
+    # Context pack indices (optional — graceful skip when unset / missing)
+    DEMO_USER_PROFILES_INDEX: str = _config("DEMO_USER_PROFILES_INDEX", default="")
+    SEARCH_POLICIES_INDEX: str = _config("SEARCH_POLICIES_INDEX", default="")
+    ES_CATALOG_INDEX: str = _config("ES_CATALOG_INDEX", default="")
 
     # OpenTelemetry Configuration
     OTEL_ENABLED: str = _config("OTEL_ENABLED", default="")
