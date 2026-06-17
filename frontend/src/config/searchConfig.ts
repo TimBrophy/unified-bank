@@ -384,7 +384,8 @@ const defaultSearchConfig: SearchConfig = {
   ],
 
   // -------------------------------------------------------------------------
-  // Search Modes (toolbar) — uncomment or customise per demo
+  // Search Modes (toolbar) — keyword-only default; uncomment extras per demo
+  // Requires semantic_text fields for semantic/hybrid; RERANK_INFERENCE_ID for rerank
   // -------------------------------------------------------------------------
   searchModes: [
     {
@@ -395,33 +396,33 @@ const defaultSearchConfig: SearchConfig = {
       placeholder: 'Search products…',
       strategy: SEARCH_STRATEGY_PRESETS.keyword,
     },
-    {
-      id: 'semantic',
-      label: 'Semantic',
-      icon: 'globe',
-      tooltip: 'Semantic search on semantic_text fields',
-      placeholder: 'Describe what you are looking for…',
-      strategy: SEARCH_STRATEGY_PRESETS.semantic,
-    },
-    {
-      id: 'hybrid',
-      label: 'Hybrid',
-      icon: 'merge',
-      tooltip: 'Linear fusion of BM25 + semantic (50/50 default)',
-      placeholder: 'Search products…',
-      strategy: SEARCH_STRATEGY_PRESETS.hybrid,
-    },
-    {
-      id: 'keyword-rerank',
-      label: 'BM25 + Rerank',
-      icon: 'sortDescending',
-      tooltip: 'Keyword retrieval with cross-encoder reranking',
-      placeholder: 'Search products…',
-      strategy: {
-        ...SEARCH_STRATEGY_PRESETS.keywordRerank,
-        rerank: { field: 'description' },
-      },
-    },
+    // {
+    //   id: 'semantic',
+    //   label: 'Semantic',
+    //   icon: 'globe',
+    //   tooltip: 'Semantic search on semantic_text fields',
+    //   placeholder: 'Describe what you are looking for…',
+    //   strategy: SEARCH_STRATEGY_PRESETS.semantic,
+    // },
+    // {
+    //   id: 'hybrid',
+    //   label: 'Hybrid',
+    //   icon: 'merge',
+    //   tooltip: 'Linear fusion of BM25 + semantic (50/50 default)',
+    //   placeholder: 'Search products…',
+    //   strategy: SEARCH_STRATEGY_PRESETS.hybrid,
+    // },
+    // {
+    //   id: 'keyword-rerank',
+    //   label: 'BM25 + Rerank',
+    //   icon: 'sortDescending',
+    //   tooltip: 'Keyword retrieval with cross-encoder reranking',
+    //   placeholder: 'Search products…',
+    //   strategy: {
+    //     ...SEARCH_STRATEGY_PRESETS.keywordRerank,
+    //     rerank: { field: 'description' },
+    //   },
+    // },
   ],
 
   rerankDefaults: {
@@ -434,12 +435,12 @@ const defaultSearchConfig: SearchConfig = {
       { label: 'Laptop', query: 'laptop' },
       { label: 'Headphones', query: 'wireless headphones' },
     ],
-    hybrid: [
-      { label: 'Gift ideas', query: 'gift ideas for tech enthusiast' },
-    ],
-    'keyword-rerank': [
-      { label: 'Running shoes', query: 'comfortable running shoes' },
-    ],
+    // hybrid: [
+    //   { label: 'Gift ideas', query: 'gift ideas for tech enthusiast' },
+    // ],
+    // 'keyword-rerank': [
+    //   { label: 'Running shoes', query: 'comfortable running shoes' },
+    // ],
   },
 
   // -------------------------------------------------------------------------

@@ -152,3 +152,12 @@ export function getStrategyForModeId(
   }
   return LEGACY_SEARCH_TYPE_STRATEGIES[modeId]
 }
+
+/** Resolve a mode id to the snake_case API strategy payload */
+export function resolveStrategyForMode(
+  modeId: string,
+  config: Pick<SearchConfig, 'searchModes' | 'rerankDefaults'>,
+): ApiRetrieverStrategy | undefined {
+  const strategy = getStrategyForModeId(modeId, config)
+  return strategy ? strategyToApi(strategy, config) : undefined
+}

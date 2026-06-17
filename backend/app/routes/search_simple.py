@@ -173,6 +173,7 @@ class SearchResponse(BaseModel):
     query: str
     aggregations: dict[str, list[AggregationBucket]]
     es_query: dict[str, Any] | None = None
+    warnings: list[str] = Field(default_factory=list)
 
 
 # =============================================================================
@@ -202,6 +203,7 @@ async def search(request: SearchRequest) -> SearchResponse:
         span.set_attribute("search.page_size", request.page_size)
         resolved = _resolve_strategy(request)
         span.set_attribute("search.retrieval", resolved.retrieval)
+        span.set_attribute("search.rerank_requested", bool(resolved.rerank))
         if request.search_type:
             span.set_attribute("search.search_type", request.search_type)
 
@@ -210,8 +212,9 @@ async def search(request: SearchRequest) -> SearchResponse:
             index = SEARCH_CONFIG["index"]
             span.set_attribute("search.index", index)
 
-            # Build query
-            query_body = _build_retriever_query(es, index, request)
+            query_body, warnings = _build_retriever_query(es, index, request)
+            if resolved.rerank and not any("rerank" in w.lower() for w in warnings):
+                span.set_attribute("search.rerank_enabled", True)
 
             # Execute search
             response = es.search(index=index, body=query_body)
@@ -268,12 +271,22 @@ async def search(request: SearchRequest) -> SearchResponse:
                 query=request.query,
                 aggregations=aggs,
                 es_query=es_query_out,
+                warnings=warnings,
             )
 
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Search error: {e}")
             span.set_status(trace.StatusCode.ERROR, str(e))
-            raise HTTPException(status_code=500, detail=f"Search failed: {e!s}")
+            detail = str(e)
+            lowered = detail.lower()
+            if any(token in lowered for token in ("inference", "model_id", "rerank", "semantic")):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Search inference error: {detail}",
+                ) from e
+            raise HTTPException(status_code=500, detail=f"Search failed: {detail}") from e
 
 
 @router.get("/config", operation_id="getSearchConfigSimple")
@@ -421,7 +434,9 @@ def _resolve_strategy(request: SearchRequest) -> RetrieverStrategy:
 
 
 def _build_reranker_config(
-    request: SearchRequest, strategy: RetrieverStrategy
+    request: SearchRequest,
+    strategy: RetrieverStrategy,
+    warnings: list[str],
 ) -> dict[str, Any] | None:
     """Build reranker_config for RetrieverBuilder, or None if unavailable."""
     if not strategy.rerank:
@@ -429,10 +444,12 @@ def _build_reranker_config(
 
     model_id = strategy.rerank.inference_endpoint or settings.RERANK_INFERENCE_ID
     if not model_id:
-        logger.warning(
-            "Rerank requested but no inference_endpoint or RERANK_INFERENCE_ID configured; "
-            "skipping rerank layer"
+        msg = (
+            "Rerank requested but no inference_endpoint or RERANK_INFERENCE_ID "
+            "is configured — running without rerank."
         )
+        logger.warning(msg)
+        warnings.append(msg)
         return None
 
     return {
@@ -457,8 +474,11 @@ def _hybrid_weights(
     return text_weight, sem_weight
 
 
-def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
+def _build_retriever_query(
+    es, index: str, request: SearchRequest
+) -> tuple[dict, list[str]]:
     """Build an Elasticsearch query using RetrieverBuilder and a composable strategy."""
+    warnings: list[str] = []
     strategy = _resolve_strategy(request)
     search_fields = _build_search_fields(request.field_boosts)
     filter_clauses = _build_filter_clauses(request.filters)
@@ -480,7 +500,7 @@ def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
 
     ruleset_id = SEARCH_CONFIG.get("queryRulesRulesetId")
     ruleset_ids = [ruleset_id] if (ruleset_id and request.query and request.query.strip()) else None
-    reranker_config = _build_reranker_config(request, strategy)
+    reranker_config = _build_reranker_config(request, strategy, warnings)
 
     common_kwargs: dict[str, Any] = {
         "query": request.query,
@@ -502,22 +522,34 @@ def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
 
     if retrieval == "semantic":
         if not semantic_field:
-            logger.warning(
-                f"strategy.retrieval='semantic' but no semantic_text fields in '{index}'"
+            msg = (
+                f"No semantic_text fields found in index '{index}' — "
+                "semantic search returned no results."
             )
-            return {"query": {"match_none": {}}, "from": 0, "size": request.page_size}
-        return builder.build(
-            disable_text_retriever=True,
-            semantic_config={"field": semantic_field, "query": request.query},
-            **common_kwargs,
+            logger.warning(msg)
+            warnings.append(msg)
+            return (
+                {"query": {"match_none": {}}, "from": 0, "size": request.page_size},
+                warnings,
+            )
+        return (
+            builder.build(
+                disable_text_retriever=True,
+                semantic_config={"field": semantic_field, "query": request.query},
+                **common_kwargs,
+            ),
+            warnings,
         )
 
     if retrieval == "hybrid":
         if not semantic_field:
-            logger.warning(
-                f"strategy.retrieval='hybrid' but no semantic_text fields — falling back to keyword"
+            msg = (
+                f"No semantic_text fields found in index '{index}' — "
+                "hybrid mode fell back to keyword search."
             )
-            return builder.build(**common_kwargs)
+            logger.warning(msg)
+            warnings.append(msg)
+            return builder.build(**common_kwargs), warnings
 
         text_weight, sem_weight = _hybrid_weights(strategy, request)
         fusion = (strategy.hybrid.fusion if strategy.hybrid else "linear") or "linear"
@@ -529,11 +561,13 @@ def _build_retriever_query(es, index: str, request: SearchRequest) -> dict:
             "use_linear": use_linear,
         }
 
-        return builder.build(
-            semantic_config={"field": semantic_field, "query": request.query},
-            hybrid_config=hybrid_config,
-            **common_kwargs,
+        return (
+            builder.build(
+                semantic_config={"field": semantic_field, "query": request.query},
+                hybrid_config=hybrid_config,
+                **common_kwargs,
+            ),
+            warnings,
         )
 
-    # keyword (BM25 / multi_match)
-    return builder.build(**common_kwargs)
+    return builder.build(**common_kwargs), warnings

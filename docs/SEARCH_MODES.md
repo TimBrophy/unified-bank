@@ -151,7 +151,14 @@ warning and runs without the rerank layer.
 ```
 
 Legacy `search_type` (`keyword`, `semantic`, `hybrid`, `auto`) still works
-when `strategy` is omitted.
+when `strategy` is omitted. Unknown `search_type` values fall back to hybrid
+without rerank — prefer sending `strategy` from `searchConfig.searchModes`.
+
+The frontend resolves each toolbar mode via `resolveStrategyForMode()` in
+`searchStrategy.ts` and sends the `strategy` object in `useSearchSimple`.
+
+When semantic fields or rerank endpoints are missing, the API returns
+`warnings` alongside results so the UI can explain degraded behaviour.
 
 ---
 

@@ -84,8 +84,9 @@ class TestBuildRetrieverQueryStrategy:
             ),
         )
 
-        body = _build_retriever_query(mock_es, "test-index", request)
+        body, warnings = _build_retriever_query(mock_es, "test-index", request)
 
+        assert warnings == []
         assert "retriever" in body
         rerank = body["retriever"]["text_similarity_reranker"]
         assert rerank["field"] == "description"
@@ -110,7 +111,7 @@ class TestBuildRetrieverQueryStrategy:
             ),
         )
 
-        body = _build_retriever_query(mock_es, "test-index", request)
+        body, warnings = _build_retriever_query(mock_es, "test-index", request)
         rerank = body["retriever"]["text_similarity_reranker"]
         inner = rerank["retriever"]
         assert "standard" in inner
@@ -129,7 +130,7 @@ class TestBuildRetrieverQueryStrategy:
             ),
         )
 
-        body = _build_retriever_query(mock_es, "test-index", request)
+        body, _warnings = _build_retriever_query(mock_es, "test-index", request)
         assert "linear" in body["retriever"]
         assert len(body["retriever"]["linear"]["retrievers"]) == 2
 
@@ -146,5 +147,44 @@ class TestBuildRetrieverQueryStrategy:
             ),
         )
 
-        body = _build_retriever_query(mock_es, "test-index", request)
+        body, warnings = _build_retriever_query(mock_es, "test-index", request)
         assert "text_similarity_reranker" not in body.get("retriever", {})
+        assert any("RERANK_INFERENCE_ID" in w for w in warnings)
+
+
+class TestResolveStrategyLegacyAliases:
+    def test_unknown_search_type_defaults_to_hybrid(self):
+        request = SearchRequest(query="test", search_type="keyword-rerank")
+        assert _resolve_strategy(request).retrieval == "hybrid"
+
+
+class TestBuildRetrieverQueryWarnings:
+    @patch("app.routes.search_simple._get_semantic_fields")
+    def test_semantic_without_field_returns_warning(self, mock_semantic_fields):
+        mock_semantic_fields.return_value = []
+        mock_es = MagicMock()
+
+        request = SearchRequest(
+            query="gift ideas",
+            strategy=RetrieverStrategy(retrieval="semantic"),
+        )
+
+        body, warnings = _build_retriever_query(mock_es, "test-index", request)
+
+        assert body["query"] == {"match_none": {}}
+        assert any("semantic_text" in w for w in warnings)
+
+    @patch("app.routes.search_simple._get_semantic_fields")
+    def test_hybrid_without_field_falls_back_with_warning(self, mock_semantic_fields):
+        mock_semantic_fields.return_value = []
+        mock_es = MagicMock()
+
+        request = SearchRequest(
+            query="laptop",
+            strategy=RetrieverStrategy(retrieval="hybrid"),
+        )
+
+        body, warnings = _build_retriever_query(mock_es, "test-index", request)
+
+        assert "retriever" in body or "query" in body
+        assert any("fell back to keyword" in w for w in warnings)
