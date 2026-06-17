@@ -1,0 +1,82 @@
+{
+  "overview": {
+    "total_entities": 8,
+    "total_facilities": 2,
+    "total_programs": 4
+  },
+  "personas": [
+    {
+      "id": "full_access",
+      "label": "Reliability Engineer",
+      "sublabel": "Full fleet visibility",
+      "icon": "user",
+      "tone": "primary",
+      "role_id": "demo-full-access",
+      "description": "Unrestricted read access to all machines, programs, and telemetry fields.",
+      "can_see": ["All facilities", "All machines", "Program IDs", "Audit logs"],
+      "restrictions": [],
+      "dls": null,
+      "dls_labels": [],
+      "fls_except": [],
+      "filter": null,
+      "role_descriptor": {
+        "indices": [{ "names": ["*"], "privileges": ["read"] }]
+      }
+    },
+    {
+      "id": "plant_manager",
+      "label": "Plant Manager",
+      "sublabel": "Site operations scope",
+      "icon": "users",
+      "tone": "success",
+      "role_id": "demo-plant-manager",
+      "description": "Sees all machines at assigned facilities but not cross-site program details.",
+      "can_see": ["Building A & B machines", "Utilization and alarms"],
+      "restrictions": ["Cross-site program comparison"],
+      "dls": { "term": { "facility": ["Building A", "Building B"] } },
+      "dls_labels": [
+        { "field": "facility", "value": "Building A", "label": "Building A" },
+        { "field": "facility", "value": "Building B", "label": "Building B" }
+      ],
+      "fls_except": [],
+      "filter": { "type": "term", "field": "facility", "values": ["Building A", "Building B"] },
+      "role_descriptor": {
+        "indices": [
+          {
+            "names": ["demo-monitoring-*"],
+            "privileges": ["read"],
+            "query": { "terms": { "facility": ["Building A", "Building B"] } }
+          }
+        ]
+      }
+    },
+    {
+      "id": "contractor",
+      "label": "Contractor",
+      "sublabel": "Need-to-know · Building A only",
+      "icon": "lock",
+      "tone": "warning",
+      "role_id": "demo-contractor",
+      "description": "Limited to Building A machines; program identifiers redacted by field-level security.",
+      "can_see": ["Building A machines", "RPM and temperature"],
+      "restrictions": ["Building B hidden", "Program ID redacted"],
+      "dls": { "term": { "facility": ["Building A"] } },
+      "dls_labels": [{ "field": "facility", "value": "Building A", "label": "Building A" }],
+      "fls_except": ["program_id"],
+      "filter": { "type": "term", "field": "facility", "values": ["Building A"] },
+      "role_descriptor": {
+        "indices": [
+          {
+            "names": ["demo-monitoring-*"],
+            "privileges": ["read"],
+            "query": { "term": { "facility": "Building A" } },
+            "field_security": {
+              "grant": ["*"],
+              "except": ["program_id"]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

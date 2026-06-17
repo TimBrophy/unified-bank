@@ -328,6 +328,22 @@ Use `EuiStat` inside `EuiPanel` for each metric. Give panels subtle background:
 </EuiFlexGroup>
 ```
 
+### Monitoring / triage extensions (Recipe 4)
+
+For operations consoles, fleet health, and incident triage — use with the stats row + two-column layout above:
+
+| Component | Role |
+|-----------|------|
+| `StatusCard` | Primary grid — colour-coded left border, metrics, utilization bar |
+| `ActivityFeed` | Secondary panel — severity-sorted alarms/incidents |
+| `Sparkline` | Inline trends inside cards or flyouts |
+| `BaselineChart` | Predictive deviation chart (actual vs baseline + onset) |
+| `DetailFlyout` | Entity drill-down shell |
+| `statusVisual` | Shared severity/status colour tokens |
+
+Full build guide: `hive-mind/recipes/MANUFACTURING_DEMO.md` Phases 2–3.  
+Vertical messaging: `hive-mind/verticals/manufacturing/BRIEF.md`.
+
 ---
 
 ## Build Sequence for Any Recipe

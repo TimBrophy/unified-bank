@@ -12,8 +12,10 @@ import {
 } from '@elastic/eui'
 import { ThemeToggle } from './ThemeToggle'
 import { BrandSwitcher } from '../branding/BrandSwitcher'
+import { IdentitySwitcher } from './IdentitySwitcher'
 import { useBrand } from '../providers/BrandedThemeProvider'
-import { getNavLayout } from './navigationConfig'
+import { useAccessOptional } from '../../contexts/AccessContext'
+import { getNavLayout, personaCanAccess } from './navigationConfig'
 import { NAV_LAYOUT, NAV_PAGES } from '../../config/demoConfig'
 
 /**
@@ -31,9 +33,13 @@ export function AppHeader() {
   const navigate = useNavigate()
   const location = useLocation()
   const { brand } = useBrand()
+  const access = useAccessOptional()
   const [isMenuOpen, setIsMenuOpen] = useState(false)
 
-  const { main: mainItems, more: moreItems } = getNavLayout(NAV_LAYOUT, NAV_PAGES)
+  const { main: mainItemsAll, more: moreItemsAll } = getNavLayout(NAV_LAYOUT, NAV_PAGES)
+  const personaId = access?.currentPersonaId ?? null
+  const mainItems = mainItemsAll.filter((item) => personaCanAccess(item, personaId))
+  const moreItems = moreItemsAll.filter((item) => personaCanAccess(item, personaId))
   const currentPath = location.pathname
   const isOnMorePage = moreItems.some(item => item.path === currentPath)
 
@@ -126,6 +132,9 @@ export function AppHeader() {
       </EuiHeaderSection>
 
       <EuiHeaderSection side="right">
+        <EuiHeaderSectionItem>
+          <IdentitySwitcher />
+        </EuiHeaderSectionItem>
         <EuiHeaderSectionItem>
           <ThemeToggle />
         </EuiHeaderSectionItem>

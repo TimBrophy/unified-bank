@@ -1,0 +1,67 @@
+{
+  "stories": [
+    {
+      "entity_id": "cnc-02",
+      "entity_name": "CNC-02",
+      "entity_type": "5-axis mill",
+      "facility": "Building A",
+      "baseline": { "temperature_c": 42.0, "speed_rpm": 3800 },
+      "onset_timestamp": "2026-06-17T08:00:00Z",
+      "alarm_timestamp": "2026-06-17T10:27:00Z",
+      "lead_time_hours": 2.5,
+      "ml": {
+        "available": true,
+        "job_id": "demo-spindle-temp",
+        "max_record_score": 98.2,
+        "typical_c": 42.0,
+        "actual_c": 72.4
+      },
+      "deviation": {
+        "temperature_c": 21.0,
+        "rpm_percent": 12.5,
+        "peak_temperature_c": 72.4,
+        "peak_speed_rpm": 4275
+      },
+      "narrative": "Elastic ML is flagging CNC-02 with an anomaly score of 98/100: spindle temperature is running at 72°C against a model-learned normal of 42°C. That is the early signature of a developing TEMP_HIGH failure — roughly 2.5 hours of warning before a traditional threshold alarm would fire.",
+      "actual": [
+        { "timestamp": "2026-06-17T08:00:00Z", "temperature_c": 44.2, "speed_rpm": 3920 },
+        { "timestamp": "2026-06-17T08:30:00Z", "temperature_c": 48.5, "speed_rpm": 4010 },
+        { "timestamp": "2026-06-17T09:00:00Z", "temperature_c": 53.1, "speed_rpm": 4100 },
+        { "timestamp": "2026-06-17T09:30:00Z", "temperature_c": 58.8, "speed_rpm": 4150 },
+        { "timestamp": "2026-06-17T10:00:00Z", "temperature_c": 65.4, "speed_rpm": 4200 },
+        { "timestamp": "2026-06-17T10:27:00Z", "temperature_c": 72.4, "speed_rpm": 4275 }
+      ]
+    },
+    {
+      "entity_id": "cnc-06",
+      "entity_name": "CNC-06",
+      "entity_type": "Lathe",
+      "facility": "Building B",
+      "baseline": { "temperature_c": 48.0, "speed_rpm": 2600 },
+      "onset_timestamp": "2026-06-17T09:15:00Z",
+      "alarm_timestamp": "2026-06-17T11:00:00Z",
+      "lead_time_hours": 1.8,
+      "ml": {
+        "available": true,
+        "job_id": "demo-spindle-temp",
+        "max_record_score": 87.5,
+        "typical_c": 48.0,
+        "actual_c": 64.8
+      },
+      "deviation": {
+        "temperature_c": 16.8,
+        "rpm_percent": 8.2,
+        "peak_temperature_c": 64.8,
+        "peak_speed_rpm": 2815
+      },
+      "narrative": "CNC-06 is running 17°C above its shift baseline with an ML score of 88 — vibration and temperature are climbing together, suggesting bearing wear before the VIB_WARN alarm escalates.",
+      "actual": [
+        { "timestamp": "2026-06-17T09:15:00Z", "temperature_c": 50.2, "speed_rpm": 2650 },
+        { "timestamp": "2026-06-17T09:45:00Z", "temperature_c": 55.0, "speed_rpm": 2720 },
+        { "timestamp": "2026-06-17T10:15:00Z", "temperature_c": 59.8, "speed_rpm": 2765 },
+        { "timestamp": "2026-06-17T10:45:00Z", "temperature_c": 62.5, "speed_rpm": 2790 },
+        { "timestamp": "2026-06-17T11:00:00Z", "temperature_c": 64.8, "speed_rpm": 2815 }
+      ]
+    }
+  ]
+}

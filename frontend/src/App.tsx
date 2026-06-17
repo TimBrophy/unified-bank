@@ -17,6 +17,9 @@ import { ProfilePage } from './pages/ProfilePage'
 import { VoiceChatPage } from './pages/VoiceChatPage'
 import { BrandedHomePage } from './pages/BrandedHomePage'
 import { VisualSearchPage } from './pages/VisualSearchPage'
+import { MonitoringConsoleExamplePage } from './pages/examples/MonitoringConsoleExamplePage'
+import { AccessControlPage } from './pages/AccessControlPage'
+import { PersonaGuard } from './components/layout/PersonaGuard'
 
 /**
  * Main App Component
@@ -38,9 +41,11 @@ function App() {
         <Route path="/a2a-chat" element={<A2AChatPage />} />
         <Route path="/branded" element={<BrandedDemoPage />} />
         <Route path="/brands" element={<BrandEditorPage />} />
-        <Route path="/audit" element={<AuditPage />} />
+        <Route path="/audit" element={<PersonaGuard><AuditPage /></PersonaGuard>} />
         <Route path="/mcp" element={<MCPExplorerPage />} />
         <Route path="/search" element={<SearchPageSimple />} />
+        <Route path="/examples/monitoring" element={<MonitoringConsoleExamplePage />} />
+        <Route path="/access" element={<AccessControlPage />} />
         <Route path="/workflows" element={<WorkflowsPage />} />
         <Route path="/geo" element={<GeoSearchPage />} />
         <Route path="/profile" element={<ProfilePage />} />

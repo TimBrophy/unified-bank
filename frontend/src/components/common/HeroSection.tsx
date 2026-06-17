@@ -99,7 +99,7 @@ export function HeroSection({
           background:
             brand.gradients?.hero ??
             brand.gradients?.primary ??
-            'var(--brand-gradient-primary, linear-gradient(135deg, var(--euiColorPrimary) 0%, var(--euiColorAccent) 100%))',
+            'linear-gradient(135deg, var(--brand-primary, #003478) 0%, var(--brand-accent, #0B7FD4) 100%)',
         }),
     ...style,
   }
@@ -127,7 +127,7 @@ export function HeroSection({
 
   return (
     <section style={wrapperStyle}>
-      {hasImage && <div style={overlayStyle} aria-hidden />}
+      <div style={overlayStyle} aria-hidden />
 
       <div style={innerStyle}>
         {useShorthand ? (

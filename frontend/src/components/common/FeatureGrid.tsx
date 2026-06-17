@@ -42,6 +42,8 @@ export interface FeatureGridItem {
   description: string
   /** Image URL for the card header */
   imageUrl?: string
+  /** Fallback image when `imageUrl` fails to load */
+  fallbackImageUrl?: string
   /** EUI icon name — used as fallback when no imageUrl, or as card icon */
   icon?: string
   /** Navigation path or action identifier */
@@ -77,10 +79,14 @@ export function FeatureGrid({
   imageHeight = 180,
   compact = false,
 }: FeatureGridProps) {
-  const [failedImages, setFailedImages] = useState<Set<string>>(new Set())
+  const [failedUrls, setFailedUrls] = useState<Set<string>>(new Set())
 
-  const handleImageError = useCallback((id: string) => {
-    setFailedImages(prev => new Set(prev).add(id))
+  const handleImageError = useCallback((url: string) => {
+    setFailedUrls(prev => {
+      const next = new Set(prev)
+      next.add(url)
+      return next
+    })
   }, [])
 
   if (items.length === 0) return null
@@ -90,19 +96,48 @@ export function FeatureGrid({
   return (
     <EuiFlexGroup gutterSize="l" wrap responsive>
       {items.map(item => {
-        const showImage = item.imageUrl && !failedImages.has(item.id)
+        const imageSrc =
+          item.imageUrl && !failedUrls.has(item.imageUrl)
+            ? item.imageUrl
+            : item.fallbackImageUrl && !failedUrls.has(item.fallbackImageUrl)
+            ? item.fallbackImageUrl
+            : undefined
+        const showImage = !!imageSrc
         const cardImage = showImage ? (
-          <img
-            src={item.imageUrl}
-            alt=""
-            loading="lazy"
-            onError={() => handleImageError(item.id)}
-            style={{
-              width: '100%',
-              height: imageHeight,
-              objectFit: 'cover',
-            }}
-          />
+          <div style={{ position: 'relative' }}>
+            <img
+              src={imageSrc}
+              alt=""
+              loading="lazy"
+              onError={() => handleImageError(imageSrc!)}
+              style={{
+                width: '100%',
+                height: imageHeight,
+                objectFit: 'cover',
+                display: 'block',
+              }}
+            />
+            {item.badge && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: 8,
+                  backgroundColor: 'var(--brand-primary)',
+                  color: '#FFFFFF',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  letterSpacing: '0.04em',
+                  textTransform: 'uppercase',
+                  padding: '3px 8px',
+                  borderRadius: 4,
+                  boxShadow: '0 1px 3px rgba(0,0,0,0.35)',
+                }}
+              >
+                {item.badge}
+              </span>
+            )}
+          </div>
         ) : undefined
 
         const cardIcon = !showImage && item.icon ? (
@@ -130,8 +165,16 @@ export function FeatureGrid({
               onClick={onItemClick ? () => onItemClick(item) : undefined}
               hasBorder
               betaBadgeProps={
-                item.badge
-                  ? { label: item.badge, color: item.badgeColor ?? 'accent' }
+                !showImage && item.badge
+                  ? {
+                      label: item.badge,
+                      color: item.badgeColor ?? 'accent',
+                      style: {
+                        backgroundColor: 'var(--brand-primary)',
+                        color: '#FFFFFF',
+                        borderColor: 'transparent',
+                      },
+                    }
                   : undefined
               }
             />

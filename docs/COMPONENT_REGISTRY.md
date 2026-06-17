@@ -27,6 +27,8 @@
 | WorkflowsPage | `pages/WorkflowsPage.tsx` | Working | Workflow management: health, deploy, run, poll, recipe library |
 | WelcomePage | `pages/WelcomePage.tsx` | Production | Landing page with feature cards and connection status |
 | BrandedHomePage | `pages/BrandedHomePage.tsx` | Production | Config-driven branded homepage with hero, categories, featured items, assistant CTA |
+| MonitoringConsoleExamplePage | `pages/examples/MonitoringConsoleExamplePage.tsx` | Working | Fleet health triage console with predictive early-warning presenter controls, BaselineChart flyout, persona-scoped fixture API |
+| AccessControlPage | `pages/AccessControlPage.tsx` | Working | DLS/FLS persona explainer with role descriptors and identity switching |
 
 ## Frontend Components
 
@@ -78,6 +80,8 @@
 | AppHeaderSimple | `components/layout/AppHeaderSimple.tsx` | Production | Simplified header variant |
 | ThemeToggle | `components/layout/ThemeToggle.tsx` | Production | Light/dark mode toggle |
 | PageInfoButton | `components/layout/PageInfoButton.tsx` | Production | Info flyout with page details |
+| IdentitySwitcher | `components/layout/IdentitySwitcher.tsx` | Working | Header "Acting as" control for DLS/FLS persona demos |
+| PersonaGuard | `components/layout/PersonaGuard.tsx` | Working | Route guard — branded lock screen when persona lacks nav access |
 
 ### Geo (`components/geo/`)
 
@@ -106,6 +110,19 @@
 | TabBar | `components/common/TabBar.tsx` | Working | Custom tab bar with equal-width buttons, icons, badge counts, and content dot indicators |
 | TaskSwitcher | `components/common/TaskSwitcher.tsx` | Working | Horizontal pill bar for top-level mode switching with icon and accent colour per task |
 | JsonTreeView | `components/common/JsonTreeView.tsx` | Working | Collapsible JSON tree viewer with expand/collapse all, syntax colouring via EUI theme tokens |
+| Sparkline | `components/common/Sparkline.tsx` | Working | Inline-SVG mini trend line — no charting library; for status cards and flyouts |
+| BaselineChart | `components/common/BaselineChart.tsx` | Working | Actual-vs-baseline time series with deviation onset marker; predictive maintenance narratives |
+| StatusCard | `components/common/StatusCard.tsx` | Working | Colour-coded entity card for monitoring grids — status badge, metrics, progress bar |
+| ActivityFeed | `components/common/ActivityFeed.tsx` | Working | Severity-sorted activity/alarm feed with empty state; pairs with StatusCard in triage layouts |
+| AccessScopeBanner | `components/access/AccessScopeBanner.tsx` | Working | Inline banner showing active persona scope and hidden entity count |
+
+### Monitoring (`components/monitoring/`)
+
+| Component | Path | Status | Notes |
+|-----------|------|--------|-------|
+| PredictiveTriggerControl | `components/monitoring/PredictiveTriggerControl.tsx` | Working | Presenter dropdown to reveal a persona-scoped predictive alert on demand |
+| PredictiveWatchBanner | `components/monitoring/PredictiveWatchBanner.tsx` | Working | Early-warning callout with ML score, lead time, view action, and maintenance dispatch stub |
+| ResetDemoControl | `components/monitoring/ResetDemoControl.tsx` | Working | Clears triggered predictive state and resets identity to full_access |
 
 ### Search (`components/search/`)
 
@@ -186,6 +203,7 @@
 | Utility | Path | Status | Notes |
 |---------|------|--------|-------|
 | unsplash / STOCK_IMAGES / getStockCategory | `utils/images.ts` | Working | Unsplash URL builder, curated stock image registry (70+ photos, 14 categories), and domain-to-category matcher |
+| statusVisual / severityColor / timeAgo | `utils/statusVisual.ts` | Working | Shared status/severity colours and relative time labels for monitoring UIs |
 
 ## Frontend Config
 
