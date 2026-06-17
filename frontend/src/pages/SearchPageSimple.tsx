@@ -65,10 +65,7 @@ import { useSearchSimple } from '../hooks/useSearchSimple';
 import type { SearchHit } from '../hooks/useSearchSimple';
 import { searchConfig } from '../config/searchConfig';
 import type { SearchModeConfig, DemoPill } from '../config/searchConfig';
-import {
-  SEARCH_STRATEGY_PRESETS,
-  strategyToApi,
-} from '../config/searchStrategy';
+import { resolveStrategyForMode } from '../config/searchStrategy';
 
 interface FieldsConfig {
   index: string;
@@ -113,12 +110,9 @@ export function SearchPageSimple({
   const [activeMode, setActiveMode] = useState<string>(searchModes[0]?.id ?? 'keyword');
   const activeModeConfig = searchModes.find(m => m.id === activeMode) ?? searchModes[0];
 
-  const activeStrategy = useMemo(
-    () => strategyToApi(
-      activeModeConfig?.strategy ?? SEARCH_STRATEGY_PRESETS.keyword,
-      searchConfig,
-    ),
-    [activeModeConfig],
+  const getStrategy = useMemo(
+    () => () => resolveStrategyForMode(activeMode, searchConfig),
+    [activeMode],
   );
 
   // Mode pills + shared agent pills (always shown when copilot is enabled)
@@ -156,6 +150,7 @@ export function SearchPageSimple({
     totalPages,
     loading,
     error,
+    warnings,
     aggregations,
     tookMs,
     esQuery,
@@ -170,7 +165,8 @@ export function SearchPageSimple({
     clearFilters,
   } = useSearchSimple({
     pageSize: searchConfig.pageSize ?? 12,
-    strategy: activeStrategy,
+    getStrategy,
+    includeQuery: true,
   });
 
   const [searchInput, setSearchInput] = useState('');
@@ -247,11 +243,7 @@ export function SearchPageSimple({
   // Mode switching — re-run search with new mode
   const handleModeChange = useCallback((modeId: string) => {
     setActiveMode(modeId);
-    const mode = searchModes.find(m => m.id === modeId);
-    const nextStrategy = strategyToApi(
-      mode?.strategy ?? SEARCH_STRATEGY_PRESETS.keyword,
-      searchConfig,
-    );
+    const nextStrategy = resolveStrategyForMode(modeId, searchConfig);
     if (hasSearched) {
       search({ query: searchInput || query, strategy: nextStrategy });
     }
@@ -442,6 +434,23 @@ export function SearchPageSimple({
           </p>
         </EuiCallOut>
         <EuiSpacer size="l" />
+      </>
+    );
+  };
+
+  const renderWarningsBanner = () => {
+    if (!hasSearched || warnings.length === 0) return null;
+
+    return (
+      <>
+        <EuiCallOut title="Search notice" color="warning" iconType="alert">
+          <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </EuiCallOut>
+        <EuiSpacer size="m" />
       </>
     );
   };
@@ -722,6 +731,7 @@ export function SearchPageSimple({
                 {modeToolbar}
                 {searchBarRow}
                 {demoPills}
+                {renderWarningsBanner()}
                 <EuiSpacer size="m" />
               </div>
               {resultsHeaderRow}
@@ -774,6 +784,7 @@ export function SearchPageSimple({
         <>
           {renderConnectionError()}
           {renderConfigWarning()}
+          {renderWarningsBanner()}
           {copilotEnabled && copilot.isDetecting && <DetectingIntentBanner />}
         </>
       )}
