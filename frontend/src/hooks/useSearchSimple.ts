@@ -13,8 +13,13 @@
  */
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { searchConfig } from '../config/searchConfig';
-import type { ApiRetrieverStrategy } from '../config/searchStrategy';
+import { searchConfig, getFieldBoosts } from '../config/searchConfig';
+import {
+  strategyToApi,
+  LEGACY_SEARCH_TYPE_STRATEGIES,
+  type ApiRetrieverStrategy,
+  type RetrieverStrategy,
+} from '../config/searchStrategy';
 
 export interface SearchHit {
   id: string;
@@ -51,9 +56,11 @@ export interface UseSearchOptions {
   autoSearch?: boolean;
   apiUrl?: string;
   facets?: Array<{ field: string; size?: number }>;
+  /** Static retriever strategy (use getStrategy for mode-driven search pages) */
+  strategy?: ApiRetrieverStrategy;
   /** Resolve strategy for the active search mode (from searchConfig.searchModes) */
   getStrategy?: () => ApiRetrieverStrategy | undefined;
-  /** Legacy search_type when getStrategy returns undefined */
+  /** Legacy search_type when no strategy is resolved */
   searchType?: string;
   /** Request raw ES query body in response (for Query Inspector) */
   includeQuery?: boolean;
@@ -83,8 +90,25 @@ export interface UseSearchResult {
   reset: () => void;
 }
 
+function resolveApiStrategy(
+  strategy?: ApiRetrieverStrategy,
+  searchType?: string,
+): ApiRetrieverStrategy {
+  if (strategy) {
+    return strategy;
+  }
+  const legacy = searchType ? LEGACY_SEARCH_TYPE_STRATEGIES[searchType] : undefined;
+  if (legacy) {
+    return strategyToApi(legacy, searchConfig);
+  }
+  return strategyToApi(
+    LEGACY_SEARCH_TYPE_STRATEGIES.keyword as RetrieverStrategy,
+    searchConfig,
+  );
+}
+
 async function readSearchError(response: Response): Promise<string> {
-  const fallback = `Search failed: ${response.status}`;
+  const fallback = `Search failed (${response.status})`;
   try {
     const data = await response.json();
     if (typeof data.detail === 'string') {
@@ -106,10 +130,16 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     autoSearch = false,
     apiUrl = '',
     facets: facetsProp,
+    strategy: strategyOption,
     getStrategy,
     searchType = 'keyword',
-    includeQuery = false,
+    includeQuery = true,
   } = options;
+
+  const defaultStrategy = useMemo(
+    () => resolveApiStrategy(strategyOption, searchType),
+    [strategyOption, searchType],
+  );
 
   const resolvedFacets = useMemo(() => {
     const raw = facetsProp ?? searchConfig.facets ?? [];
@@ -135,8 +165,11 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     const effectiveQuery = overrides?.query ?? query;
     const effectiveFilters = overrides?.filters ?? filters;
     const effectivePage = overrides?.page ?? page;
-    const effectiveStrategy = overrides?.strategy ?? getStrategy?.();
-    const effectiveSearchType = overrides?.searchType ?? searchType;
+    const effectiveStrategy = overrides?.strategy
+      ?? getStrategy?.()
+      ?? (overrides?.searchType
+        ? resolveApiStrategy(undefined, overrides.searchType)
+        : defaultStrategy);
     const effectiveSortBy = overrides?.sortBy !== undefined ? overrides.sortBy : sortBy;
     const effectiveSortDir = overrides?.sortDir ?? sortDir;
 
@@ -146,28 +179,23 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
 
     try {
       const activeFilters = Object.keys(effectiveFilters).length > 0 ? effectiveFilters : undefined;
-
-      const body: Record<string, unknown> = {
-        query: effectiveQuery,
-        page: effectivePage,
-        page_size: pageSize,
-        filters: activeFilters,
-        sort_by: effectiveSortBy || undefined,
-        sort_dir: effectiveSortDir,
-        facets: resolvedFacets.length > 0 ? resolvedFacets : undefined,
-        include_query: includeQuery || undefined,
-      };
-
-      if (effectiveStrategy) {
-        body.strategy = effectiveStrategy;
-      } else {
-        body.search_type = effectiveSearchType;
-      }
+      const fieldBoosts = getFieldBoosts();
 
       const response = await fetch(`${apiUrl}/api/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          query: effectiveQuery,
+          page: effectivePage,
+          page_size: pageSize,
+          filters: activeFilters,
+          sort_by: effectiveSortBy || undefined,
+          sort_dir: effectiveSortDir,
+          strategy: effectiveStrategy,
+          field_boosts: fieldBoosts,
+          include_query: includeQuery,
+          facets: resolvedFacets.length > 0 ? resolvedFacets : undefined,
+        }),
       });
 
       if (!response.ok) {
@@ -181,7 +209,7 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
       setTotalPages(data.total_pages || 0);
       setAggregations(data.aggregations || {});
       setTookMs(data.took_ms ?? null);
-      setEsQuery(data.es_query ?? null);
+      setEsQuery(includeQuery ? (data.es_query ?? null) : null);
       setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       setPageState(data.page || 1);
     } catch (err) {
@@ -205,7 +233,7 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     apiUrl,
     resolvedFacets,
     getStrategy,
-    searchType,
+    defaultStrategy,
     includeQuery,
   ]);
 
