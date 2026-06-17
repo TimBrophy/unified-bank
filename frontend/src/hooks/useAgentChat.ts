@@ -6,7 +6,7 @@
  */
 
 import { useState, useCallback, useRef } from 'react'
-import { streamAgentMessage, getErrorMessage, NormalizedEvent } from '../services/agentApi'
+import { streamAgentMessage, getErrorMessage, NormalizedEvent, type ConnectionStatus } from '../services/agentApi'
 import type { BrowserToolInvocation, BrowserApiTool } from '../types/browserTools'
 import { normalizeToolId, getBrowserToolParams } from '../config/browserToolDispatch'
 import { isRawToolCallId } from '../utils/agentToolDisplay'
@@ -48,6 +48,7 @@ interface UseAgentChatOptions {
 interface UseAgentChatReturn {
   messages: Message[]
   isLoading: boolean
+  connectionStatus: ConnectionStatus
   conversationId: string | undefined
   sendMessage: (content: string, options?: SendMessageOptions) => Promise<void>
   cancelStream: () => void
@@ -84,6 +85,7 @@ export function useAgentChat({
   )
   
   const [isLoading, setIsLoading] = useState(false)
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle')
   const [conversationId, setConversationId] = useState<string>()
   const abortRef = useRef<AbortController | null>(null)
   const profileSentRef = useRef(false)
@@ -121,6 +123,7 @@ export function useAgentChat({
 
     setMessages(prev => [...prev, userMsg, assistantMsg])
     setIsLoading(true)
+    setConnectionStatus('connecting')
 
     // Set up abort controller for cancellation
     const abortController = new AbortController()
@@ -253,13 +256,35 @@ export function useAgentChat({
         agentId || null,
         useSystemPrompt,
         useContextEnabled,
+        {
+          maxRetries: 3,
+          retryDelayMs: 1000,
+          onConnectionStatus: (status) => {
+            setConnectionStatus(status)
+            if (status === 'reconnecting') {
+              setMessages(prev => prev.map(msg =>
+                msg.id === assistantId
+                  ? {
+                      ...msg,
+                      content: '',
+                      reasoning: [],
+                      toolCalls: [],
+                      error: undefined,
+                    }
+                  : msg
+              ))
+            }
+          },
+        },
       )
 
       if (shouldSendProfile) {
         profileSentRef.current = true
       }
+      setConnectionStatus('idle')
     } catch (error) {
       if ((error as Error).name !== 'AbortError') {
+        setConnectionStatus('failed')
         setMessages(prev => prev.map(msg =>
           msg.id === assistantId
             ? {
@@ -269,6 +294,8 @@ export function useAgentChat({
               }
             : msg
         ))
+      } else {
+        setConnectionStatus('idle')
       }
     } finally {
       setIsLoading(false)
@@ -286,6 +313,7 @@ export function useAgentChat({
    */
   const cancelStream = useCallback(() => {
     abortRef.current?.abort()
+    setConnectionStatus('idle')
   }, [])
 
   /**
@@ -294,6 +322,7 @@ export function useAgentChat({
   const resetConversation = useCallback(() => {
     setConversationId(undefined)
     profileSentRef.current = false
+    setConnectionStatus('idle')
     setMessages(
       initialGreeting
         ? [{
@@ -309,6 +338,7 @@ export function useAgentChat({
   return {
     messages,
     isLoading,
+    connectionStatus,
     conversationId,
     sendMessage,
     cancelStream,

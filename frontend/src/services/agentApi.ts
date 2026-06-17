@@ -12,6 +12,14 @@
 
 import type { BrowserApiTool } from '../types/browserTools'
 
+export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'failed'
+
+export interface StreamAgentOptions {
+  maxRetries?: number
+  retryDelayMs?: number
+  onConnectionStatus?: (status: Exclude<ConnectionStatus, 'idle'>) => void
+}
+
 // Event types from Agent Builder
 export type EventType =
   | 'conversation_created'
@@ -83,6 +91,96 @@ function normalizeEvent(
   }
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new DOMException('The user aborted a request.', 'AbortError')
+  }
+
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+
+    const onAbort = () => {
+      clearTimeout(timeout)
+      signal?.removeEventListener('abort', onAbort)
+      reject(new DOMException('The user aborted a request.', 'AbortError'))
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  if (status === 408 || status === 429) return true
+  if (status >= 500) return true
+  return false
+}
+
+function canRetryStream(params: {
+  attempt: number
+  maxRetries: number
+  streamAcknowledged: boolean
+  httpStatus?: number
+  aborted: boolean
+}): boolean {
+  const { attempt, maxRetries, streamAcknowledged, httpStatus, aborted } = params
+  if (aborted) return false
+  if (attempt >= maxRetries - 1) return false
+  // Once the server has started streaming, re-posting input would duplicate turns.
+  if (streamAcknowledged) return false
+  if (httpStatus !== undefined) {
+    return isRetryableHttpStatus(httpStatus)
+  }
+  // Network failure before any response body bytes.
+  return true
+}
+
+async function readSseStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  onEvent: (event: NormalizedEvent) => void,
+  onConversationId: (id: string) => void,
+  onAcknowledged: () => void,
+): Promise<void> {
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let currentEventType: string | null = null
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+
+    if (value?.byteLength) {
+      onAcknowledged()
+    }
+
+    buffer += decoder.decode(value, { stream: true })
+
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+
+    for (const line of lines) {
+      if (line.startsWith('event: ')) {
+        currentEventType = line.slice(7).trim()
+      } else if (line.startsWith('data: ')) {
+        onAcknowledged()
+        try {
+          const data = JSON.parse(line.slice(6))
+          const normalized = normalizeEvent(currentEventType, data)
+          if (normalized.conversationId) {
+            onConversationId(normalized.conversationId)
+          }
+          onEvent(normalized)
+        } catch {
+          console.warn('Failed to parse SSE data:', line)
+        }
+        currentEventType = null
+      }
+    }
+  }
+}
+
 /**
  * Stream messages from the Agent Builder via backend proxy.
  * 
@@ -97,6 +195,9 @@ function normalizeEvent(
  * @param profileContext - Optional rich profile context injected on first message
  * @param modeContext - Optional mode context prefix for multi-mode agents
  * @param agentId - Optional agent ID override for mode-specific routing
+ * @param systemPrompt - Optional assembled context pack for first message
+ * @param contextEnabled - Whether context pack injection is enabled
+ * @param options - Retry/backoff and connection status callbacks
  */
 export async function streamAgentMessage(
   message: string,
@@ -109,64 +210,91 @@ export async function streamAgentMessage(
   agentId?: string | null,
   systemPrompt?: string | null,
   contextEnabled?: boolean,
+  options?: StreamAgentOptions,
 ): Promise<void> {
-  // Use relative path - Vite proxy handles routing to backend
-  const response = await fetch('/api/agent/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      input: message,
-      conversation_id: conversationId,
-      ...(browserApiTools?.length ? { browser_api_tools: browserApiTools } : {}),
-      ...(profileContext ? { profile_context: profileContext } : {}),
-      ...(modeContext ? { mode_context: modeContext } : {}),
-      ...(agentId ? { agent_id: agentId } : {}),
-      ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
-      ...(contextEnabled ? { context_enabled: true } : {}),
-    }),
-    signal,
-  })
+  const maxRetries = options?.maxRetries ?? 3
+  const retryDelayMs = options?.retryDelayMs ?? 1000
+  const onConnectionStatus = options?.onConnectionStatus
 
-  if (!response.ok) {
-    const errorText = await response.text()
-    throw new Error(`API error: ${response.status} - ${errorText}`)
-  }
+  let attempt = 0
+  let activeConversationId = conversationId
 
-  if (!response.body) {
-    throw new Error('No response body - streaming not supported')
-  }
+  while (attempt < maxRetries) {
+    if (signal?.aborted) {
+      throw new DOMException('The user aborted a request.', 'AbortError')
+    }
 
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ''
-  let currentEventType: string | null = null
+    let streamAcknowledged = false
+    let httpStatus: number | undefined
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-
-    // Decode chunk and add to buffer
-    buffer += decoder.decode(value, { stream: true })
-    
-    // Process complete lines
-    const lines = buffer.split('\n')
-    buffer = lines.pop() || '' // Keep incomplete line in buffer
-
-    for (const line of lines) {
-      if (line.startsWith('event: ')) {
-        // SSE event type line
-        currentEventType = line.slice(7).trim()
-      } else if (line.startsWith('data: ')) {
-        // SSE data line - parse and emit event
-        try {
-          const data = JSON.parse(line.slice(6))
-          onEvent(normalizeEvent(currentEventType, data))
-        } catch {
-          console.warn('Failed to parse SSE data:', line)
-        }
-        currentEventType = null
+    try {
+      if (attempt > 0) {
+        onConnectionStatus?.('reconnecting')
+        await sleepWithAbort(retryDelayMs * Math.pow(2, attempt - 1), signal)
+      } else {
+        onConnectionStatus?.('connecting')
       }
-      // Ignore empty lines (SSE delimiters) and comments (keepalives)
+
+      const response = await fetch('/api/agent/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          input: message,
+          conversation_id: activeConversationId,
+          ...(browserApiTools?.length ? { browser_api_tools: browserApiTools } : {}),
+          ...(profileContext ? { profile_context: profileContext } : {}),
+          ...(modeContext ? { mode_context: modeContext } : {}),
+          ...(agentId ? { agent_id: agentId } : {}),
+          ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
+          ...(contextEnabled ? { context_enabled: true } : {}),
+        }),
+        signal,
+      })
+
+      if (!response.ok) {
+        httpStatus = response.status
+        const errorText = await response.text()
+        throw new Error(`API error: ${response.status} - ${errorText}`)
+      }
+
+      if (!response.body) {
+        throw new Error('No response body - streaming not supported')
+      }
+
+      onConnectionStatus?.('connected')
+
+      await readSseStream(
+        response.body.getReader(),
+        onEvent,
+        (id) => {
+          if (!activeConversationId) {
+            activeConversationId = id
+          }
+        },
+        () => {
+          streamAcknowledged = true
+        },
+      )
+
+      return
+    } catch (error) {
+      const aborted = (error as Error).name === 'AbortError' || Boolean(signal?.aborted)
+      if (
+        !canRetryStream({
+          attempt,
+          maxRetries,
+          streamAcknowledged,
+          httpStatus,
+          aborted,
+        })
+      ) {
+        if (!aborted) {
+          onConnectionStatus?.('failed')
+        }
+        throw error
+      }
+
+      attempt++
     }
   }
 }
