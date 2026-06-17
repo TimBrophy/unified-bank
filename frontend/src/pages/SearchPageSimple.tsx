@@ -19,7 +19,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useMemo } from 'react';
 import { recordClickEvent } from '../otel';
 import {
   EuiPageTemplate,
@@ -50,6 +50,7 @@ import { useSearchSimple } from '../hooks/useSearchSimple';
 import type { SearchHit } from '../hooks/useSearchSimple';
 import { searchConfig } from '../config/searchConfig';
 import type { SearchModeConfig, DemoPill } from '../config/searchConfig';
+import { resolveStrategyForMode } from '../config/searchStrategy';
 
 interface FieldsConfig {
   index: string;
@@ -91,6 +92,11 @@ export function SearchPageSimple({
   const [activeMode, setActiveMode] = useState<string>(searchModes[0]?.id ?? 'keyword');
   const activeModeConfig = searchModes.find(m => m.id === activeMode) ?? searchModes[0];
 
+  const getStrategy = useMemo(
+    () => () => resolveStrategyForMode(activeMode, searchConfig),
+    [activeMode],
+  );
+
   // Active pills
   const activePills: DemoPill[] = searchConfig.demoPills?.[activeMode] ?? [];
 
@@ -108,6 +114,7 @@ export function SearchPageSimple({
     totalPages,
     loading,
     error,
+    warnings,
     aggregations,
     tookMs,
     filters,
@@ -121,7 +128,8 @@ export function SearchPageSimple({
     clearFilters,
   } = useSearchSimple({
     pageSize: searchConfig.pageSize ?? 12,
-    searchType: activeMode,
+    getStrategy,
+    includeQuery: true,
   });
 
   const [searchInput, setSearchInput] = useState('');
@@ -168,7 +176,10 @@ export function SearchPageSimple({
   const handleModeChange = useCallback((modeId: string) => {
     setActiveMode(modeId);
     if (hasSearched) {
-      search({ query: searchInput || query, searchType: modeId });
+      search({
+        query: searchInput || query,
+        strategy: resolveStrategyForMode(modeId, searchConfig),
+      });
     }
   }, [hasSearched, searchInput, query, search]);
 
@@ -533,6 +544,19 @@ export function SearchPageSimple({
           )}
 
           <EuiSpacer size="l" />
+
+          {hasSearched && warnings.length > 0 && (
+            <>
+              <EuiCallOut title="Search notice" color="warning" iconType="alert">
+                <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+                  {warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </EuiCallOut>
+              <EuiSpacer size="m" />
+            </>
+          )}
 
           {/* Results Header */}
           {hasSearched && !loading && !error && (

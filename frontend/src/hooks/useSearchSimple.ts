@@ -1,28 +1,21 @@
 /**
  * Simplified Search Hook for Starter Template
- * 
- * A clean, minimal search hook (~150 lines) that provides:
+ *
+ * A clean, minimal search hook that provides:
  * - Query state management
  * - Results, pagination, and loading states
  * - Filter and sort support
  * - Aggregations for faceted search
+ * - Composable retriever strategies (search modes)
  * - Error handling
- * 
- * This is the "starter" version without advanced features like:
- * - Lab Mode / Feature weights
- * - Personalization (user preferences, session context)
- * - Diversification (field collapse, MMR)
- * - Learning to Rank
- * - Position delta tracking
- * - Query type configuration
- * 
+ *
  * For the full-featured version, see useSearch.ts
  */
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { searchConfig } from '../config/searchConfig';
+import type { ApiRetrieverStrategy } from '../config/searchStrategy';
 
-// Types (inline to keep this file self-contained for starter template)
 export interface SearchHit {
   id: string;
   score: number;
@@ -44,31 +37,29 @@ export interface SearchOverrides {
   query?: string;
   filters?: SearchFilters;
   page?: number;
-  /** Override search type (e.g. when switching modes) */
+  /** Composable retriever recipe — preferred over searchType */
+  strategy?: ApiRetrieverStrategy;
+  /** Legacy fallback when strategy is omitted */
   searchType?: string;
-  /** Override sort field */
   sortBy?: string | null;
-  /** Override sort direction */
   sortDir?: 'asc' | 'desc';
 }
 
 export interface UseSearchOptions {
-  /** Initial search query */
   initialQuery?: string;
-  /** Results per page (default: 12) */
   pageSize?: number;
-  /** Auto-search when filters change (default: false) */
   autoSearch?: boolean;
-  /** API base URL (default: '' for relative paths via Vite proxy) */
   apiUrl?: string;
-  /** Facet configs to request from backend. Defaults to searchConfig.facets */
   facets?: Array<{ field: string; size?: number }>;
-  /** Search type sent to backend: 'keyword', 'semantic', or 'auto' (default: 'keyword') */
+  /** Resolve strategy for the active search mode (from searchConfig.searchModes) */
+  getStrategy?: () => ApiRetrieverStrategy | undefined;
+  /** Legacy search_type when getStrategy returns undefined */
   searchType?: string;
+  /** Request raw ES query body in response (for Query Inspector) */
+  includeQuery?: boolean;
 }
 
 export interface UseSearchResult {
-  // State
   query: string;
   results: SearchHit[];
   total: number;
@@ -76,15 +67,13 @@ export interface UseSearchResult {
   totalPages: number;
   loading: boolean;
   error: string | null;
+  warnings: string[];
   aggregations: Record<string, AggregationBucket[]>;
   tookMs: number | null;
-  
-  // Filters & Sort
+  esQuery: Record<string, unknown> | null;
   filters: SearchFilters;
   sortBy: string | null;
   sortDir: 'asc' | 'desc';
-  
-  // Actions
   setQuery: (query: string) => void;
   search: (overrides?: SearchOverrides) => Promise<void>;
   setPage: (page: number) => void;
@@ -94,6 +83,22 @@ export interface UseSearchResult {
   reset: () => void;
 }
 
+async function readSearchError(response: Response): Promise<string> {
+  const fallback = `Search failed: ${response.status}`;
+  try {
+    const data = await response.json();
+    if (typeof data.detail === 'string') {
+      return data.detail;
+    }
+    if (data.detail) {
+      return JSON.stringify(data.detail);
+    }
+  } catch {
+    // ignore JSON parse errors
+  }
+  return fallback;
+}
+
 export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult {
   const {
     initialQuery = '',
@@ -101,16 +106,16 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     autoSearch = false,
     apiUrl = '',
     facets: facetsProp,
+    getStrategy,
     searchType = 'keyword',
+    includeQuery = false,
   } = options;
 
-  // Resolve facets: explicit prop > searchConfig > empty
   const resolvedFacets = useMemo(() => {
     const raw = facetsProp ?? searchConfig.facets ?? [];
     return raw.map(f => ({ field: f.field, size: f.size ?? 20 }));
   }, [facetsProp]);
 
-  // Core state
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<SearchHit[]>([]);
   const [total, setTotal] = useState(0);
@@ -118,46 +123,55 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
   const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [aggregations, setAggregations] = useState<Record<string, AggregationBucket[]>>({});
   const [tookMs, setTookMs] = useState<number | null>(null);
-  
-  // Filter & sort state
+  const [esQuery, setEsQuery] = useState<Record<string, unknown> | null>(null);
   const [filters, setFilters] = useState<SearchFilters>({});
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  // Search function
   const search = useCallback(async (overrides?: SearchOverrides) => {
     const effectiveQuery = overrides?.query ?? query;
     const effectiveFilters = overrides?.filters ?? filters;
     const effectivePage = overrides?.page ?? page;
+    const effectiveStrategy = overrides?.strategy ?? getStrategy?.();
     const effectiveSearchType = overrides?.searchType ?? searchType;
     const effectiveSortBy = overrides?.sortBy !== undefined ? overrides.sortBy : sortBy;
     const effectiveSortDir = overrides?.sortDir ?? sortDir;
 
     setLoading(true);
     setError(null);
+    setWarnings([]);
 
     try {
       const activeFilters = Object.keys(effectiveFilters).length > 0 ? effectiveFilters : undefined;
 
+      const body: Record<string, unknown> = {
+        query: effectiveQuery,
+        page: effectivePage,
+        page_size: pageSize,
+        filters: activeFilters,
+        sort_by: effectiveSortBy || undefined,
+        sort_dir: effectiveSortDir,
+        facets: resolvedFacets.length > 0 ? resolvedFacets : undefined,
+        include_query: includeQuery || undefined,
+      };
+
+      if (effectiveStrategy) {
+        body.strategy = effectiveStrategy;
+      } else {
+        body.search_type = effectiveSearchType;
+      }
+
       const response = await fetch(`${apiUrl}/api/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: effectiveQuery,
-          page: effectivePage,
-          page_size: pageSize,
-          filters: activeFilters,
-          sort_by: effectiveSortBy || undefined,
-          sort_dir: effectiveSortDir,
-          search_type: effectiveSearchType,
-          facets: resolvedFacets.length > 0 ? resolvedFacets : undefined,
-        }),
+        body: JSON.stringify(body),
       });
 
       if (!response.ok) {
-        throw new Error(`Search failed: ${response.status}`);
+        throw new Error(await readSearchError(response));
       }
 
       const data = await response.json();
@@ -167,25 +181,38 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
       setTotalPages(data.total_pages || 0);
       setAggregations(data.aggregations || {});
       setTookMs(data.took_ms ?? null);
+      setEsQuery(data.es_query ?? null);
+      setWarnings(Array.isArray(data.warnings) ? data.warnings : []);
       setPageState(data.page || 1);
-
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Search failed';
       setError(message);
       setResults([]);
       setTotal(0);
       setTotalPages(0);
+      setEsQuery(null);
+      setWarnings([]);
     } finally {
       setLoading(false);
     }
-  }, [query, page, pageSize, filters, sortBy, sortDir, apiUrl, resolvedFacets, searchType]);
+  }, [
+    query,
+    page,
+    pageSize,
+    filters,
+    sortBy,
+    sortDir,
+    apiUrl,
+    resolvedFacets,
+    getStrategy,
+    searchType,
+    includeQuery,
+  ]);
 
-  // Page change triggers search
   const setPage = useCallback((newPage: number) => {
     setPageState(newPage);
   }, []);
 
-  // Filter management
   const setFilter = useCallback((field: string, value: unknown) => {
     setFilters(prev => {
       const next = { ...prev };
@@ -196,17 +223,15 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
       }
       return next;
     });
-    setPageState(1); // Reset to first page on filter change
+    setPageState(1);
   }, []);
 
-  // Sort management
   const setSort = useCallback((field: string | null, dir: 'asc' | 'desc' = 'desc') => {
     setSortBy(field);
     setSortDir(dir);
-    setPageState(1); // Reset to first page on sort change
+    setPageState(1);
   }, []);
 
-  // Clear all filters
   const clearFilters = useCallback(() => {
     setFilters({});
     setSortBy(null);
@@ -214,7 +239,6 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     setPageState(1);
   }, []);
 
-  // Reset everything
   const reset = useCallback(() => {
     setQuery('');
     setResults([]);
@@ -222,14 +246,15 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     setPageState(1);
     setTotalPages(0);
     setError(null);
+    setWarnings([]);
     setAggregations({});
     setTookMs(null);
+    setEsQuery(null);
     setFilters({});
     setSortBy(null);
     setSortDir('desc');
   }, []);
 
-  // Auto-search when filters/sort/page change
   useEffect(() => {
     if (autoSearch) {
       search();
@@ -244,8 +269,10 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
     totalPages,
     loading,
     error,
+    warnings,
     aggregations,
     tookMs,
+    esQuery,
     filters,
     sortBy,
     sortDir,
@@ -260,4 +287,3 @@ export function useSearchSimple(options: UseSearchOptions = {}): UseSearchResult
 }
 
 export default useSearchSimple;
-

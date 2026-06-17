@@ -4,6 +4,10 @@
  * This file defines how the search page behaves - what index to search,
  * which fields to use, how to display results, and what filters to show.
  *
+ * SEARCH MODES: configure toolbar modes in `searchModes` — each mode carries
+ * a composable `strategy` (retrieval + optional hybrid/rerank). See
+ * docs/SEARCH_MODES.md and frontend/src/config/searchStrategy.ts presets.
+ *
  * AUTO-POPULATION GUIDE (for build agents):
  *
  * After indexing data, discover fields by hitting:
@@ -43,6 +47,12 @@
  *    - Create a new template in templates/queries/
  *    - Or add a modifier in backend/app/elasticsearch/modifiers/
  */
+
+import {
+  SEARCH_STRATEGY_PRESETS,
+  type RetrieverStrategy,
+  type RerankDefaults,
+} from './searchStrategy'
 
 // ============================================================================
 // Type Definitions
@@ -106,7 +116,7 @@ export interface DisplayFieldsConfig {
   stockQuantity?: string
 }
 
-/** Configuration for a search mode (keyword, semantic, etc.) */
+/** Configuration for a search mode (keyword, semantic, hybrid+rerank, etc.) */
 export interface SearchModeConfig {
   /** Unique mode identifier */
   id: string
@@ -118,6 +128,28 @@ export interface SearchModeConfig {
   tooltip: string
   /** Placeholder text for the search input in this mode */
   placeholder: string
+  /** Retriever recipe — maps to RetrieverBuilder on POST /api/search */
+  strategy: RetrieverStrategy
+}
+
+/** Search copilot — slide-in agent chat when intent detection routes to agent */
+export interface SearchCopilotConfig {
+  enabled: boolean
+  /** Agent Builder agent ID — overrides backend/.env AGENT_ID for this demo */
+  agentId?: string
+  /**
+   * Backend context profile — selects which ES sources run in /api/context/build.
+   * Built-in: 'default' (facets only) | 'extended' (+ profiles, policies, vocabulary).
+   * See docs/AGENT_CONTEXT_PACK.md
+   */
+  contextProfile?: string
+  assistantName?: string
+  tagline?: string
+  greeting?: string
+  inputPlaceholder?: string
+  assistantAvatarUrl?: string
+  /** Hex colour for EuiAvatar */
+  assistantAvatarColor?: string
 }
 
 /** A demo query pill — a clickable suggestion shown below the search bar */
@@ -126,6 +158,10 @@ export interface DemoPill {
   label: string
   /** Query text to execute */
   query: string
+  /** Optional persona to select before building context (demo scenario pills) */
+  profileId?: string
+  /** Optional recently viewed titles to seed the context pack */
+  recentlyViewed?: string[]
 }
 
 /** Currency formatting configuration */
@@ -193,12 +229,21 @@ export interface SearchConfig {
    * Search modes available in the toolbar.
    * Default: keyword only (no toolbar shown).
    * When multiple modes are configured, a mode toolbar appears next to the search input.
-   *
-   * Modes with id 'keyword' or 'semantic' use the standard /api/search endpoint
-   * with search_type parameter. Custom mode IDs are passed through for demos
-   * that provide their own search functions.
+   * Each mode must include a `strategy` — use SEARCH_STRATEGY_PRESETS as a starting point.
    */
   searchModes?: SearchModeConfig[]
+
+  /**
+   * Shared rerank defaults merged into per-mode strategy.rerank.
+   * Requires RERANK_INFERENCE_ID in backend/.env for rerank modes to activate.
+   */
+  rerankDefaults?: RerankDefaults
+
+  /**
+   * Search copilot — intent-routed slide-in chat beside results.
+   * See docs/LAYOUT_CATALOG.md § Search copilot.
+   */
+  copilot?: SearchCopilotConfig
 
   /**
    * Demo query pills shown below the search bar, keyed by mode ID.
@@ -214,6 +259,11 @@ export interface SearchConfig {
    *     { label: 'Gift for dad', query: 'gift ideas for father' },
    *   ],
    * }
+   */
+  /**
+   * Demo query pills keyed by search mode id (keyword, hybrid, …).
+   * Use the special `agent` key for pills that should always appear when
+   * `copilot.enabled` — typically queries that route to the shopping assistant.
    */
   demoPills?: Record<string, DemoPill[]>
 
@@ -256,7 +306,7 @@ export interface SearchConfig {
  *   ],
  * }
  */
-export const searchConfig: SearchConfig = {
+const defaultSearchConfig: SearchConfig = {
   // -------------------------------------------------------------------------
   // Index & Query Settings
   // -------------------------------------------------------------------------
@@ -332,11 +382,98 @@ export const searchConfig: SearchConfig = {
     { field: "price", direction: "desc", label: "Price: High to Low" },
     { field: "rating", direction: "desc", label: "Rating" },
   ],
+
+  // -------------------------------------------------------------------------
+  // Search Modes (toolbar) — keyword-only default; uncomment extras per demo
+  // Requires semantic_text fields for semantic/hybrid; RERANK_INFERENCE_ID for rerank
+  // -------------------------------------------------------------------------
+  searchModes: [
+    {
+      id: 'keyword',
+      label: 'BM25',
+      icon: 'search',
+      tooltip: 'Keyword search (BM25)',
+      placeholder: 'Search products…',
+      strategy: SEARCH_STRATEGY_PRESETS.keyword,
+    },
+    // {
+    //   id: 'semantic',
+    //   label: 'Semantic',
+    //   icon: 'globe',
+    //   tooltip: 'Semantic search on semantic_text fields',
+    //   placeholder: 'Describe what you are looking for…',
+    //   strategy: SEARCH_STRATEGY_PRESETS.semantic,
+    // },
+    // {
+    //   id: 'hybrid',
+    //   label: 'Hybrid',
+    //   icon: 'merge',
+    //   tooltip: 'Linear fusion of BM25 + semantic (50/50 default)',
+    //   placeholder: 'Search products…',
+    //   strategy: SEARCH_STRATEGY_PRESETS.hybrid,
+    // },
+    // {
+    //   id: 'keyword-rerank',
+    //   label: 'BM25 + Rerank',
+    //   icon: 'sortDescending',
+    //   tooltip: 'Keyword retrieval with cross-encoder reranking',
+    //   placeholder: 'Search products…',
+    //   strategy: {
+    //     ...SEARCH_STRATEGY_PRESETS.keywordRerank,
+    //     rerank: { field: 'description' },
+    //   },
+    // },
+  ],
+
+  rerankDefaults: {
+    field: 'description',
+    windowSize: 100,
+  },
+
+  demoPills: {
+    keyword: [
+      { label: 'Laptop', query: 'laptop' },
+      { label: 'Headphones', query: 'wireless headphones' },
+    ],
+    // hybrid: [
+    //   { label: 'Gift ideas', query: 'gift ideas for tech enthusiast' },
+    // ],
+    // 'keyword-rerank': [
+    //   { label: 'Running shoes', query: 'comfortable running shoes' },
+    // ],
+  },
+
+  // -------------------------------------------------------------------------
+  // Search copilot (optional) — uncomment to enable intent-routed agent chat
+  // -------------------------------------------------------------------------
+  // copilot: {
+  //   enabled: true,
+  //   contextProfile: 'default',
+  //   assistantName: 'Shopping Assistant',
+  //   greeting: 'I can help you find products — tell me your budget or who you are shopping for.',
+  //   inputPlaceholder: 'Ask about gifts, outfits, or dietary options…',
+  // },
 }
+
+/** Active search configuration for this demo */
+export const searchConfig: SearchConfig = defaultSearchConfig
 
 // ============================================================================
 // Config Helpers
 // ============================================================================
+
+/** Field boosts for POST /api/search field_boosts parameter */
+export function getFieldBoosts(): Record<string, number> | undefined {
+  const boosts: Record<string, number> = {}
+  for (const f of searchConfig.fields.search) {
+    if (typeof f === 'string') {
+      boosts[f] = 1
+    } else {
+      boosts[f.field] = f.boost ?? 1
+    }
+  }
+  return Object.keys(boosts).length > 0 ? boosts : undefined
+}
 
 /**
  * Get search fields as array of strings with boost syntax
