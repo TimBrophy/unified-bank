@@ -33,6 +33,7 @@ from .routes.profiles import router as profiles_router
 from .routes.tracking import router as tracking_router
 from .routes.voice import router as voice_router
 from .routes.visual_search import router as visual_search_router
+from .routes.workflows import router as workflows_router
 from .routes.access import router as access_router
 from .routes.monitoring import router as monitoring_router
 
