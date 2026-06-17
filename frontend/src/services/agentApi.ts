@@ -63,8 +63,14 @@ function normalizeEvent(
   } else {
     // 3. Infer type from payload structure
     if (payload.reasoning) type = 'reasoning'
-    else if (payload.tool_call_id && !payload.result) type = 'tool_call'
-    else if (payload.result || payload.output) type = 'tool_result'
+    else if (
+      (payload.tool_call_id || payload.tool_id) &&
+      (payload.params || payload.arguments) &&
+      !payload.result &&
+      !payload.output &&
+      !payload.results
+    ) type = 'tool_call'
+    else if (payload.result || payload.output || payload.results) type = 'tool_result'
     else if (payload.conversation_id && payload.title) type = 'conversation_created'
     else if (payload.text_chunk || payload.text) type = 'text_chunk'
     else if (payload.message_content) type = 'message_complete'
@@ -101,6 +107,8 @@ export async function streamAgentMessage(
   profileContext?: string | null,
   modeContext?: string | null,
   agentId?: string | null,
+  systemPrompt?: string | null,
+  contextEnabled?: boolean,
 ): Promise<void> {
   // Use relative path - Vite proxy handles routing to backend
   const response = await fetch('/api/agent/chat', {
@@ -113,6 +121,8 @@ export async function streamAgentMessage(
       ...(profileContext ? { profile_context: profileContext } : {}),
       ...(modeContext ? { mode_context: modeContext } : {}),
       ...(agentId ? { agent_id: agentId } : {}),
+      ...(systemPrompt ? { system_prompt: systemPrompt } : {}),
+      ...(contextEnabled ? { context_enabled: true } : {}),
     }),
     signal,
   })

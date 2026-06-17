@@ -14,11 +14,14 @@ API ENDPOINTS:
 """
 
 import json
+from typing import Any
 
 import requests
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.services.agent_chat import build_agent_input, resolve_agent_id
 
 from ..config import settings
 
@@ -26,16 +29,20 @@ router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 
 class ChatRequest(BaseModel):
-    """Request body for chat endpoint."""
+    """Request body for chat endpoint — matches frontend agentApi.ts."""
 
-    input: str
+    input: str = Field(..., min_length=1)
     conversation_id: str | None = None
+    agent_id: str | None = None
+    profile_context: str | None = None
+    mode_context: str | None = None
+    system_prompt: str | None = None
+    context_enabled: bool = False
+    browser_api_tools: list[dict[str, Any]] | None = None
 
 
 def get_streaming_api_url() -> str:
     """Construct the Agent Builder streaming API URL."""
-    # The streaming API endpoint is:
-    # {kibana_url}/api/agent_builder/converse/async
     return f"{settings.KIBANA_URL}/api/agent_builder/converse/async"
 
 
@@ -44,43 +51,49 @@ def get_auth_headers() -> dict:
     return {
         "Authorization": f"ApiKey {settings.ELASTIC_API_KEY}",
         "Content-Type": "application/json",
-        "kbn-xsrf": "true",  # Required for Kibana API calls
+        "kbn-xsrf": "true",
     }
+
+
+def _build_upstream_payload(request: ChatRequest) -> dict[str, Any]:
+    try:
+        agent_id = resolve_agent_id(request.agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    payload: dict[str, Any] = {
+        "input": build_agent_input(
+            request.input,
+            profile_context=request.profile_context,
+            mode_context=request.mode_context,
+            system_prompt=request.system_prompt,
+            context_enabled=request.context_enabled,
+        ),
+        "agent_id": agent_id,
+    }
+
+    if settings.CONNECTOR_ID:
+        payload["connector_id"] = settings.CONNECTOR_ID
+    if request.conversation_id:
+        payload["conversation_id"] = request.conversation_id
+    # browser_api_tools reserved for future Agent Builder browser tool registration
+    return payload
 
 
 @router.post("/chat")
 async def chat_agent(request: ChatRequest):
-    """Proxy chat requests to the Elastic Agent Builder.
-
-    Streams SSE events from Agent Builder back to the frontend.
-    This keeps the API key secure while enabling real-time streaming.
-    """
-    # Construct the upstream payload
-    # Note: agent_id is required in the body, not the URL
-    payload = {
-        "input": request.input,
-        "agent_id": settings.AGENT_ID,
-    }
-
-    # Include connector_id if configured (overrides agent's default LLM connector)
-    if settings.CONNECTOR_ID:
-        payload["connector_id"] = settings.CONNECTOR_ID
-
-    # Include conversation_id if provided (for multi-turn conversations)
-    if request.conversation_id:
-        payload["conversation_id"] = request.conversation_id
+    """Proxy chat requests to the Elastic Agent Builder."""
+    payload = _build_upstream_payload(request)
 
     try:
-        # Make streaming request to Agent Builder
         upstream_response = requests.post(
             get_streaming_api_url(),
             headers=get_auth_headers(),
             json=payload,
-            stream=True,  # CRITICAL: Enable streaming
-            timeout=120,  # Agent responses can take time
+            stream=True,
+            timeout=120,
         )
 
-        # Check for upstream errors
         if not upstream_response.ok:
             error_body = upstream_response.text
             raise HTTPException(
@@ -89,18 +102,11 @@ async def chat_agent(request: ChatRequest):
             )
 
         def event_generator():
-            """Generate SSE events from upstream response.
-
-            CRITICAL: Use iter_content() NOT iter_lines()
-            iter_lines() strips empty lines which breaks SSE protocol
-            """
             try:
-                # chunk_size=None lets requests determine optimal chunk size
                 for chunk in upstream_response.iter_content(chunk_size=None):
                     if chunk:
                         yield chunk
             except Exception as e:
-                # Graceful error handling - send error as SSE event
                 error_msg = json.dumps({"event": "error", "data": {"message": str(e)}})
                 yield f"data: {error_msg}\n\n".encode()
             finally:
@@ -112,20 +118,19 @@ async def chat_agent(request: ChatRequest):
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",  # Disable nginx buffering
+                "X-Accel-Buffering": "no",
             },
         )
 
     except requests.RequestException as e:
         raise HTTPException(
             status_code=502, detail=f"Failed to connect to Agent Builder: {e!s}"
-        )
+        ) from e
 
 
 @router.get("/health")
 async def health_check():
     """Health check endpoint for the agent proxy."""
-    # Verify configuration is valid
     try:
         settings.validate()
         return {

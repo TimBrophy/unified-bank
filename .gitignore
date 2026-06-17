@@ -100,6 +100,13 @@ customer-context/**
 !customer-context/*/
 !customer-context/*/.gitkeep
 
+# Local search profile overrides (keep customer-specific configs out of template PRs)
+frontend/src/config/testing*SearchConfig.ts
+frontend/src/config/mnsExplainerSearchConfig.ts
+
+# Local env sync scripts for external demo repos
+scripts/sync_*_env.sh
+
 # Spike/experiment files (not production code)
 backend/spike_*.py
 

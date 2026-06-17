@@ -20,7 +20,7 @@ import {
 } from '@elastic/eui'
 import { Message } from '../../hooks/useAgentChat'
 import { ReasoningSteps } from './ReasoningSteps'
-import { ToolCallCard } from './ToolCallCard'
+import { ToolCallsPanel } from './ToolCallsPanel'
 import { MarkdownContent } from './MarkdownContent'
 
 interface MessageBubbleProps {
@@ -116,15 +116,9 @@ function MessageBubbleComponent({ message, assistantAvatarUrl, assistantName, as
             />
           )}
 
-          {/* Tool Calls - only show while streaming or if there's no final content */}
-          {!isUser && message.toolCalls && message.toolCalls.length > 0 && (!message.isComplete || !message.content) && (
-            <div style={{ marginBottom: message.content ? '12px' : 0 }}>
-              {message.toolCalls.map((tool, index) => (
-                <div key={`${tool.id}-${index}`} style={{ marginBottom: index < message.toolCalls!.length - 1 ? '8px' : 0 }}>
-                  <ToolCallCard tool={tool} />
-                </div>
-              ))}
-            </div>
+          {/* Tool calls — collapsible; stays visible after response completes */}
+          {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
+            <ToolCallsPanel tools={message.toolCalls} isComplete={message.isComplete} />
           )}
 
           {/* Main Message Content */}
