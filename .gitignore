@@ -76,6 +76,7 @@ backend/data/*
 !backend/data/profiles.json
 !backend/data/access_personas.json
 !backend/data/monitoring_fixture.json
+!backend/data/predictive_stories.json
 
 # Beads issue tracker (local to developer)
 .beads/

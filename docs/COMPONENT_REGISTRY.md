@@ -27,7 +27,7 @@
 | WorkflowsPage | `pages/WorkflowsPage.tsx` | Working | Workflow management: health, deploy, run, poll, recipe library |
 | WelcomePage | `pages/WelcomePage.tsx` | Production | Landing page with feature cards and connection status |
 | BrandedHomePage | `pages/BrandedHomePage.tsx` | Production | Config-driven branded homepage with hero, categories, featured items, assistant CTA |
-| MonitoringConsoleExamplePage | `pages/examples/MonitoringConsoleExamplePage.tsx` | Working | Fleet health triage console using StatusCard, ActivityFeed, persona-scoped fixture API |
+| MonitoringConsoleExamplePage | `pages/examples/MonitoringConsoleExamplePage.tsx` | Working | Fleet health triage console with predictive early-warning presenter controls, BaselineChart flyout, persona-scoped fixture API |
 | AccessControlPage | `pages/AccessControlPage.tsx` | Working | DLS/FLS persona explainer with role descriptors and identity switching |
 
 ## Frontend Components
@@ -115,6 +115,14 @@
 | StatusCard | `components/common/StatusCard.tsx` | Working | Colour-coded entity card for monitoring grids — status badge, metrics, progress bar |
 | ActivityFeed | `components/common/ActivityFeed.tsx` | Working | Severity-sorted activity/alarm feed with empty state; pairs with StatusCard in triage layouts |
 | AccessScopeBanner | `components/access/AccessScopeBanner.tsx` | Working | Inline banner showing active persona scope and hidden entity count |
+
+### Monitoring (`components/monitoring/`)
+
+| Component | Path | Status | Notes |
+|-----------|------|--------|-------|
+| PredictiveTriggerControl | `components/monitoring/PredictiveTriggerControl.tsx` | Working | Presenter dropdown to reveal a persona-scoped predictive alert on demand |
+| PredictiveWatchBanner | `components/monitoring/PredictiveWatchBanner.tsx` | Working | Early-warning callout with ML score, lead time, view action, and maintenance dispatch stub |
+| ResetDemoControl | `components/monitoring/ResetDemoControl.tsx` | Working | Clears triggered predictive state and resets identity to full_access |
 
 ### Search (`components/search/`)
 

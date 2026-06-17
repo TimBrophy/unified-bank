@@ -22,14 +22,20 @@ import {
 } from '@elastic/eui'
 import { StatusCard } from '../../components/common/StatusCard'
 import { ActivityFeed } from '../../components/common/ActivityFeed'
+import { BaselineChart } from '../../components/common/BaselineChart'
 import { AccessScopeBanner } from '../../components/access/AccessScopeBanner'
+import { PredictiveTriggerControl } from '../../components/monitoring/PredictiveTriggerControl'
+import { PredictiveWatchBanner } from '../../components/monitoring/PredictiveWatchBanner'
+import { ResetDemoControl } from '../../components/monitoring/ResetDemoControl'
 import { BrandedEmptyState } from '../../components/common/BrandedEmptyState'
 import { DetailFlyout } from '../../layouts/DetailFlyout'
 import { useAccessOptional } from '../../contexts/AccessContext'
 import {
   fetchFleet,
+  fetchPredictiveDetail,
   type FleetResponse,
   type MonitoringEntity,
+  type PredictiveAlert,
 } from '../../services/monitoringApi'
 import { statusVisual, severityColor } from '../../utils/statusVisual'
 
@@ -41,6 +47,7 @@ export function MonitoringConsoleExamplePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<MonitoringEntity | null>(null)
+  const [predictiveDetail, setPredictiveDetail] = useState<PredictiveAlert | null>(null)
   const [query, setQuery] = useState('')
   const [facility, setFacility] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -61,6 +68,32 @@ export function MonitoringConsoleExamplePage() {
   useEffect(() => {
     loadFleet()
   }, [loadFleet, access?.currentPersonaId])
+
+  useEffect(() => {
+    if (!selected) {
+      setPredictiveDetail(null)
+      return
+    }
+    let cancelled = false
+    fetchPredictiveDetail(selected.entity_id)
+      .then((detail) => {
+        if (!cancelled) setPredictiveDetail(detail)
+      })
+      .catch(() => {
+        if (!cancelled) setPredictiveDetail(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selected, access?.currentPersonaId])
+
+  const openMachine = useCallback(
+    (machineName: string) => {
+      const entity = data?.entities.find((e) => e.entity_name === machineName)
+      if (entity) setSelected(entity)
+    },
+    [data],
+  )
 
   useEffect(() => {
     const id = window.setInterval(() => loadFleet({ silent: true }), REFRESH_MS)
@@ -127,6 +160,11 @@ export function MonitoringConsoleExamplePage() {
         </EuiText>
         <EuiSpacer size="m" />
         <AccessScopeBanner visibleCount={data?.summary.total} />
+        <EuiSpacer size="m" />
+        <PredictiveTriggerControl />
+        <EuiSpacer size="m" />
+        <PredictiveWatchBanner onView={openMachine} />
+        <ResetDemoControl />
         <EuiSpacer size="m" />
 
         {error && (
@@ -295,6 +333,37 @@ export function MonitoringConsoleExamplePage() {
                   <EuiBadge color={severityColor(selected.active_alarm_severity)}>
                     {selected.active_alarm_code}
                   </EuiBadge>
+                </>
+              )}
+              {predictiveDetail?.available && predictiveDetail.baseline && predictiveDetail.actual && (
+                <>
+                  <EuiSpacer size="l" />
+                  <EuiText size="s">
+                    <strong>Predictive early warning</strong>
+                  </EuiText>
+                  <EuiText size="xs" color="subdued">
+                    Spindle temperature vs model-learned baseline
+                    {predictiveDetail.ml?.max_record_score != null &&
+                      ` · ML score ${predictiveDetail.ml.max_record_score.toFixed(0)}`}
+                  </EuiText>
+                  <EuiSpacer size="s" />
+                  <BaselineChart
+                    actual={predictiveDetail.actual.map((p) => ({
+                      timestamp: p.timestamp,
+                      value: p.temperature_c,
+                    }))}
+                    baseline={predictiveDetail.baseline.temperature_c}
+                    onsetTimestamp={predictiveDetail.onset_timestamp}
+                    valueSuffix="°C"
+                  />
+                  {predictiveDetail.narrative && (
+                    <>
+                      <EuiSpacer size="s" />
+                      <EuiText size="xs" color="subdued">
+                        {predictiveDetail.narrative}
+                      </EuiText>
+                    </>
+                  )}
                 </>
               )}
             </>

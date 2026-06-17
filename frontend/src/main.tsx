@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { BrandedThemeProvider } from './components/providers/BrandedThemeProvider'
 import { ProfileProvider } from './profiles'
 import { AccessProvider } from './contexts/AccessContext'
+import { PredictiveDemoProvider } from './contexts/PredictiveDemoContext'
 import App from './App'
 
 /**
@@ -31,7 +32,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <BrandedThemeProvider>
       <ProfileProvider>
         <AccessProvider>
-          <App />
+          <PredictiveDemoProvider>
+            <App />
+          </PredictiveDemoProvider>
         </AccessProvider>
       </ProfileProvider>
     </BrandedThemeProvider>
