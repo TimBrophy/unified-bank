@@ -5,7 +5,7 @@
  * Demonstrates StatusCard, ActivityFeed, AccessScopeBanner, and DetailFlyout patterns.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   EuiFlexGroup,
   EuiFlexItem,
@@ -51,6 +51,7 @@ export function MonitoringConsoleExamplePage() {
   const [query, setQuery] = useState('')
   const [facility, setFacility] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
+  const predictiveSectionRef = useRef<HTMLDivElement>(null)
 
   const loadFleet = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setLoading(true)
@@ -65,9 +66,18 @@ export function MonitoringConsoleExamplePage() {
     }
   }, [])
 
+  const personaId = access?.currentPersonaId
+  const fleetMatchesPersona = data?.persona_id === personaId
+  const scopedData = fleetMatchesPersona ? data : null
+
   useEffect(() => {
+    setData(null)
+    setSelected(null)
+    setPredictiveDetail(null)
+    setFacility('all')
+    setStatusFilter('all')
     loadFleet()
-  }, [loadFleet, access?.currentPersonaId])
+  }, [loadFleet, personaId])
 
   useEffect(() => {
     if (!selected) {
@@ -85,28 +95,33 @@ export function MonitoringConsoleExamplePage() {
     return () => {
       cancelled = true
     }
-  }, [selected, access?.currentPersonaId])
+  }, [selected, personaId])
+
+  useEffect(() => {
+    if (!predictiveDetail?.available || !selected) return
+    predictiveSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }, [predictiveDetail, selected])
 
   const openMachine = useCallback(
     (machineName: string) => {
-      const entity = data?.entities.find((e) => e.entity_name === machineName)
+      const entity = scopedData?.entities.find((e) => e.entity_name === machineName)
       if (entity) setSelected(entity)
     },
-    [data],
+    [scopedData],
   )
 
   useEffect(() => {
     const id = window.setInterval(() => loadFleet({ silent: true }), REFRESH_MS)
     return () => window.clearInterval(id)
-  }, [loadFleet, access?.currentPersonaId])
+  }, [loadFleet, personaId])
 
   const facilities = useMemo(() => {
-    const set = new Set((data?.entities ?? []).map((m) => m.facility))
+    const set = new Set((scopedData?.entities ?? []).map((m) => m.facility))
     return ['all', ...Array.from(set)]
-  }, [data])
+  }, [scopedData])
 
   const filtered = useMemo(() => {
-    let rows = data?.entities ?? []
+    let rows = scopedData?.entities ?? []
     if (facility !== 'all') rows = rows.filter((m) => m.facility === facility)
     if (statusFilter !== 'all') rows = rows.filter((m) => m.status === statusFilter)
     if (query.trim()) {
@@ -118,11 +133,11 @@ export function MonitoringConsoleExamplePage() {
       )
     }
     return rows
-  }, [data, facility, statusFilter, query])
+  }, [scopedData, facility, statusFilter, query])
 
   const feedItems = useMemo(
     () =>
-      (data?.entities ?? [])
+      (scopedData?.entities ?? [])
         .filter((m) => m.active_alarm_count > 0)
         .map((m) => ({
           id: m.entity_id,
@@ -136,10 +151,12 @@ export function MonitoringConsoleExamplePage() {
             ? `${m.active_alarm_code} · active · ${m.facility}`
             : undefined,
         })),
-    [data],
+    [scopedData],
   )
 
-  if (loading && !data) {
+  const fleetLoading = loading || (!!personaId && !!data && !fleetMatchesPersona)
+
+  if (fleetLoading && !scopedData) {
     return (
       <EuiPageTemplate paddingSize="l">
         <EuiFlexGroup justifyContent="center" style={{ minHeight: 320 }}>
@@ -159,7 +176,10 @@ export function MonitoringConsoleExamplePage() {
           Example monitoring console — fixture fleet with persona-scoped visibility.
         </EuiText>
         <EuiSpacer size="m" />
-        <AccessScopeBanner visibleCount={data?.summary.total} />
+        <AccessScopeBanner
+          visibleCount={scopedData?.summary.total}
+          loading={fleetLoading && !scopedData}
+        />
         <EuiSpacer size="m" />
         <PredictiveTriggerControl />
         <EuiSpacer size="m" />
@@ -176,26 +196,26 @@ export function MonitoringConsoleExamplePage() {
           </>
         )}
 
-        {data && (
+        {scopedData && (
           <EuiFlexGroup gutterSize="m" wrap>
             <EuiFlexItem grow={false} style={{ minWidth: 140 }}>
               <EuiPanel hasBorder paddingSize="m">
-                <EuiStat title={data.summary.total} description="Machines" titleSize="m" />
+                <EuiStat title={scopedData.summary.total} description="Machines" titleSize="m" />
               </EuiPanel>
             </EuiFlexItem>
             <EuiFlexItem grow={false} style={{ minWidth: 140 }}>
               <EuiPanel hasBorder paddingSize="m">
-                <EuiStat title={data.summary.online} description="Online" titleColor="success" titleSize="m" />
+                <EuiStat title={scopedData.summary.online} description="Online" titleColor="success" titleSize="m" />
               </EuiPanel>
             </EuiFlexItem>
             <EuiFlexItem grow={false} style={{ minWidth: 140 }}>
               <EuiPanel hasBorder paddingSize="m">
-                <EuiStat title={data.summary.alarm_count} description="Alarm events" titleColor="danger" titleSize="m" />
+                <EuiStat title={scopedData.summary.alarm_count} description="Alarm events" titleColor="danger" titleSize="m" />
               </EuiPanel>
             </EuiFlexItem>
             <EuiFlexItem grow={false} style={{ minWidth: 140 }}>
               <EuiPanel hasBorder paddingSize="m">
-                <EuiStat title={`${data.summary.avg_utilization}%`} description="Avg utilization" titleSize="m" />
+                <EuiStat title={`${scopedData.summary.avg_utilization}%`} description="Avg utilization" titleSize="m" />
               </EuiPanel>
             </EuiFlexItem>
           </EuiFlexGroup>
@@ -291,7 +311,7 @@ export function MonitoringConsoleExamplePage() {
             <ActivityFeed
               items={feedItems}
               onSelect={(item) => {
-                const entity = data?.entities.find((e) => e.entity_id === item.id)
+                const entity = scopedData?.entities.find((e) => e.entity_id === item.id)
                 if (entity) setSelected(entity)
               }}
               title="Recent alarm activity"
@@ -310,6 +330,39 @@ export function MonitoringConsoleExamplePage() {
           {selected && (
             <>
               <EuiBadge color={statusVisual(selected.status).color}>{selected.status}</EuiBadge>
+              {predictiveDetail?.available && predictiveDetail.baseline && predictiveDetail.actual && (
+                <>
+                  <EuiSpacer size="m" />
+                  <div ref={predictiveSectionRef}>
+                    <EuiText size="s">
+                      <strong>Predictive early warning</strong>
+                    </EuiText>
+                    <EuiText size="xs" color="subdued">
+                      Spindle temperature vs model-learned baseline
+                      {predictiveDetail.ml?.max_record_score != null &&
+                        ` · ML score ${predictiveDetail.ml.max_record_score.toFixed(0)}`}
+                    </EuiText>
+                    <EuiSpacer size="s" />
+                    <BaselineChart
+                      actual={predictiveDetail.actual.map((p) => ({
+                        timestamp: p.timestamp,
+                        value: p.temperature_c,
+                      }))}
+                      baseline={predictiveDetail.baseline.temperature_c}
+                      onsetTimestamp={predictiveDetail.onset_timestamp}
+                      valueSuffix="°C"
+                    />
+                    {predictiveDetail.narrative && (
+                      <>
+                        <EuiSpacer size="s" />
+                        <EuiText size="xs" color="subdued">
+                          {predictiveDetail.narrative}
+                        </EuiText>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
               <EuiSpacer size="m" />
               <EuiText size="s">
                 Program:{' '}
@@ -333,37 +386,6 @@ export function MonitoringConsoleExamplePage() {
                   <EuiBadge color={severityColor(selected.active_alarm_severity)}>
                     {selected.active_alarm_code}
                   </EuiBadge>
-                </>
-              )}
-              {predictiveDetail?.available && predictiveDetail.baseline && predictiveDetail.actual && (
-                <>
-                  <EuiSpacer size="l" />
-                  <EuiText size="s">
-                    <strong>Predictive early warning</strong>
-                  </EuiText>
-                  <EuiText size="xs" color="subdued">
-                    Spindle temperature vs model-learned baseline
-                    {predictiveDetail.ml?.max_record_score != null &&
-                      ` · ML score ${predictiveDetail.ml.max_record_score.toFixed(0)}`}
-                  </EuiText>
-                  <EuiSpacer size="s" />
-                  <BaselineChart
-                    actual={predictiveDetail.actual.map((p) => ({
-                      timestamp: p.timestamp,
-                      value: p.temperature_c,
-                    }))}
-                    baseline={predictiveDetail.baseline.temperature_c}
-                    onsetTimestamp={predictiveDetail.onset_timestamp}
-                    valueSuffix="°C"
-                  />
-                  {predictiveDetail.narrative && (
-                    <>
-                      <EuiSpacer size="s" />
-                      <EuiText size="xs" color="subdued">
-                        {predictiveDetail.narrative}
-                      </EuiText>
-                    </>
-                  )}
                 </>
               )}
             </>

@@ -17,6 +17,8 @@ import { useAccessOptional } from '../../contexts/AccessContext'
 interface AccessScopeBannerProps {
   visibleCount?: number
   entityLabel?: string
+  /** When true, hide counts until fleet data matches the active persona */
+  loading?: boolean
 }
 
 const TONE_TO_CALLOUT: Record<string, 'primary' | 'success' | 'warning' | 'danger'> = {
@@ -29,6 +31,7 @@ const TONE_TO_CALLOUT: Record<string, 'primary' | 'success' | 'warning' | 'dange
 export function AccessScopeBanner({
   visibleCount,
   entityLabel = 'machines',
+  loading = false,
 }: AccessScopeBannerProps) {
   const navigate = useNavigate()
   const access = useAccessOptional()
@@ -60,12 +63,17 @@ export function AccessScopeBanner({
               Acting as <strong>{currentPersona.label}</strong> · {currentPersona.sublabel}
             </span>
           </EuiFlexItem>
-          {visibleCount !== undefined && (
+          {!loading && visibleCount !== undefined && (
             <EuiFlexItem grow={false}>
               <EuiBadge color={hidden ? 'warning' : 'success'}>
                 {visibleCount} {entityLabel} visible
                 {hidden ? ` · ${hidden} hidden by policy` : ''}
               </EuiBadge>
+            </EuiFlexItem>
+          )}
+          {loading && (
+            <EuiFlexItem grow={false}>
+              <EuiBadge color="hollow">Refreshing scope…</EuiBadge>
             </EuiFlexItem>
           )}
         </EuiFlexGroup>

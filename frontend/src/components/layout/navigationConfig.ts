@@ -147,6 +147,14 @@ export const NAV_ITEMS: NavItem[] = [
     category: 'demo',
   },
   {
+    path: '/voice',
+    label: 'Voice',
+    icon: 'discuss',
+    description: 'Voice-first chat with STT and TTS',
+    category: 'demo',
+    requiresAgent: true,
+  },
+  {
     path: '/examples/monitoring',
     label: 'Operations',
     icon: 'visGauge',
