@@ -101,6 +101,32 @@ A use case is considered **validated** when it has:
 
 ## In Progress
 
+### 🔄 Manufacturing / OT Operations (Predictive Maintenance)
+
+| Attribute | Details |
+|-----------|---------|
+| **Status** | In Progress |
+| **Customer Examples** | Reference: `demo/lmco-iff-demo` branch (multi-OEM IFF predictive maintenance) |
+| **Datasets** | Synthetic OT telemetry generator on reference branch |
+| **Demo Type** | Full demo starter — operations console + ML anomaly + factory assistant + DLS/FLS personas |
+| **Key Features** | Fleet health console, predictive early warning, Agent Builder on telemetry, persona-scoped access, workflow dispatch |
+| **Vertical brief** | `hive-mind/verticals/manufacturing/BRIEF.md` |
+| **Archetype** | Operational Triage Console |
+
+**What it demonstrates:**
+- Live operations console with KPI ribbon, status grid, alarm feed, machine flyout
+- ML anomaly detection with lead-time narrative before traditional alarms
+- Natural-language factory assistant with visible tool grounding
+- DLS/FLS-backed identity switching for regulated environments
+- Template component candidates: Sparkline, StatusCard, ActivityFeed (branch diff vs main)
+
+**Gaps to close:**
+- [x] Extract generic monitoring components into demo-starter template (`StatusCard`, `ActivityFeed`, `Sparkline`, `BaselineChart`)
+- [x] Add manufacturing recipe (`hive-mind/recipes/MANUFACTURING_DEMO.md`)
+- [ ] Second customer validation beyond reference branch
+
+---
+
 ### 🔄 Recipe/Shopping Cart Assistant
 
 | Attribute | Details |

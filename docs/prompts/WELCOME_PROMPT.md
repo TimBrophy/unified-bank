@@ -23,6 +23,7 @@ Do all of this silently before opening the conversation.
 
 **Context gathering:**
 7. Scan `customer-context/` for any files. If present, read them and extract: customer name, vertical, stakeholders, pain points, timeline, competitors, tech stack.
+7b. If customer context is sparse, read the matching hive-mind vertical brief: `hive-mind/verticals/README.md` → route via `hive-mind/skills/hive-verticals/SKILL.md` (e.g. retail → `ecommerce/BRIEF.md`, manufacturing/OT → `manufacturing/BRIEF.md`).
 8. Check if `DEMO_PLAN.md` exists in the project root. If yes — this is a returning session. Read the plan, run `bd ready`, and resume where things left off. Skip the rest of this prompt.
 9. Read the coaching framework: `hive-mind/skills/hive-sa-coaching/references/COACHING_CONVERSATION.md`
 
@@ -66,6 +67,14 @@ When the coaching framework reaches "match to a build path", use these demo-star
 - `hive-mind/recipes/SEARCH_DEMO.md` — AI-powered search with Agent Builder
 - `hive-mind/recipes/AGENT_BUILDER_DEMO.md` — Streaming chat assistant
 - `hive-mind/recipes/ECOMMERCE_DEMO.md` — Search + analytics + conversion tracking
+
+**Vertical briefs** (sales/value messaging by industry — use with `hive-sa-coaching` during ideation):
+- `hive-mind/verticals/README.md` — index and layer model
+- `hive-mind/skills/hive-verticals/SKILL.md` — routing skill
+- `hive-mind/verticals/ecommerce/BRIEF.md` — retail / e-commerce
+- `hive-mind/verticals/manufacturing/BRIEF.md` — industrial OT, predictive maintenance, regulated access
+- `hive-mind/recipes/MANUFACTURING_DEMO.md` — build guide for manufacturing demos
+- Reference implementation for manufacturing UI: `demo/lmco-iff-demo` branch on elastic-demo-starter
 
 ### Discovery overlay: Delivery options
 

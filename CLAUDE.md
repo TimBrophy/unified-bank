@@ -724,11 +724,13 @@ Route tasks through domain skills in `hive-mind/skills/`:
 - OpenTelemetry, tracing, analytics -> hive-otel-tracing
 - SA coaching, demo ideation, hackathon brainstorming -> hive-sa-coaching
 - Retrievers, indexing, query templates -> hive-search-retrievers
+- Vertical value briefs, industry messaging, USP by vertical -> hive-verticals
 
 ## Recipe Shortcuts
 - /hive-demo-recipes search -> recipes/SEARCH_DEMO.md
 - /hive-demo-recipes agent-builder -> recipes/AGENT_BUILDER_DEMO.md
 - /hive-demo-recipes ecommerce -> recipes/ECOMMERCE_DEMO.md
+- /hive-demo-recipes manufacturing -> recipes/MANUFACTURING_DEMO.md
 
 ## Discovery Commands
 - /hive-mind list -> python hive-mind/scripts/hive-mind-index-cli.py list
@@ -736,4 +738,11 @@ Route tasks through domain skills in `hive-mind/skills/`:
 - /hive-mind tags [prefix] -> python hive-mind/scripts/hive-mind-index-cli.py tags [prefix]
 
 Start with `hive-mind/skills/hive-mind/SKILL.md` for broad requests.
+
+## Vertical Briefs
+Industry value messaging — use during demo planning and discovery (not for implementation):
+- `hive-mind/verticals/README.md` — index
+- `hive-mind/skills/hive-verticals/SKILL.md` — routing skill
+- Retail → `hive-mind/verticals/ecommerce/BRIEF.md`
+- Manufacturing / OT → `hive-mind/verticals/manufacturing/BRIEF.md`
 ## hive-mind-end

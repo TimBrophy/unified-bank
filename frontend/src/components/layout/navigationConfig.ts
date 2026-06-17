@@ -25,6 +25,8 @@ export interface NavItem {
   requiresAgent?: boolean
   /** If true, requires LLM proxy configuration */
   requiresLLMProxy?: boolean
+  /** Persona IDs allowed to see this nav item (omit = all personas) */
+  allowedPersonas?: string[]
 }
 
 /**
@@ -145,12 +147,18 @@ export const NAV_ITEMS: NavItem[] = [
     category: 'demo',
   },
   {
-    path: '/voice',
-    label: 'Voice',
-    icon: 'discuss',
-    description: 'Voice-first chat with STT and TTS',
+    path: '/examples/monitoring',
+    label: 'Operations',
+    icon: 'visGauge',
+    description: 'Monitoring console example with persona-scoped fleet data',
     category: 'demo',
-    requiresAgent: true,
+  },
+  {
+    path: '/access',
+    label: 'Access Control',
+    icon: 'lock',
+    description: 'DLS/FLS persona model and role descriptors',
+    category: 'tools',
   },
   {
     path: '/overlay',
@@ -176,6 +184,7 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'Review conversation history & reasoning',
     category: 'tools',
     requiresAgent: true,
+    allowedPersonas: ['full_access', 'plant_manager'],
   },
   {
     path: '/mcp',
@@ -288,4 +297,14 @@ export function getNavLayout(
   }
 
   return { main: mainItems, more: moreItems }
+}
+
+export function personaCanAccess(item: NavItem, personaId: string | null): boolean {
+  if (!item.allowedPersonas) return true
+  return personaId != null && item.allowedPersonas.includes(personaId)
+}
+
+export function personaCanAccessPath(path: string, personaId: string | null): boolean {
+  const item = NAV_ITEMS.find((i) => i.path === path)
+  return item ? personaCanAccess(item, personaId) : true
 }

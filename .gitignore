@@ -74,6 +74,8 @@ NEXT_STEPS_BRANDING.md
 # Runtime data (created by branding API)
 backend/data/*
 !backend/data/profiles.json
+!backend/data/access_personas.json
+!backend/data/monitoring_fixture.json
 
 # Beads issue tracker (local to developer)
 .beads/

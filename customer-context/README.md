@@ -57,8 +57,13 @@ During the onboarding brainstorm, the AI checks if any files exist here. If they
 4. **Stakeholder Mapping**: Different demo flows can be suggested for technical vs.
    executive audiences
 
-If this directory is empty, the AI falls back to vertical-level value propositions
-and asks you discovery questions instead.
+If this directory is empty, the AI falls back to **vertical-level value propositions** from hive-mind:
+
+- `hive-mind/verticals/README.md` — available industry briefs
+- `hive-mind/skills/hive-verticals/SKILL.md` — routing skill (maps `industry_vertical` to briefs)
+- Examples: `verticals/ecommerce/BRIEF.md` (retail), `verticals/manufacturing/BRIEF.md` (industrial OT)
+
+…and asks you discovery questions instead.
 
 ## File Format
 
