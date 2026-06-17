@@ -143,12 +143,15 @@ The workhorse search page with sidebar facets, rich result cards, and mode toggl
 ### Key Components
 
 ```typescript
-import { HeroSection } from '../components/common/HeroSection'
+import { FacetedSearchLayout } from '../layouts'
+import { SearchResultDetailView } from '../components/search/resultViewers'
 import { BrandedEmptyState } from '../components/common/BrandedEmptyState'
-import { DemoPromptPills } from '../components/demo/DemoPromptPills'
 import { SearchResultCard } from '../components/search/SearchResultCard'
 import { useSearchSimple } from '../hooks/useSearchSimple'
 ```
+
+See [LAYOUT_CATALOG.md](./LAYOUT_CATALOG.md) for slot composition and default result viewers.
+`SearchPageSimple` is the reference implementation.
 
 ### Result Card Minimum Visual Elements
 
@@ -170,6 +173,12 @@ Each result card must have at least TWO of:
   actions={<EuiButton onClick={clearFilters}>Clear all filters</EuiButton>}
 />
 ```
+
+### Search mode toolbar
+
+Configure retrieval strategies per demo in `searchConfig.searchModes` — each mode
+carries a composable `strategy` (keyword, semantic, hybrid, rerank). See
+[SEARCH_MODES.md](./SEARCH_MODES.md) for presets and examples.
 
 ### Demo Pills Pattern
 
