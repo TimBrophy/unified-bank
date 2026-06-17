@@ -121,6 +121,7 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
   const {
     messages,
     isLoading,
+    connectionStatus,
     sendMessage,
     cancelStream,
     resetConversation,
@@ -348,7 +349,8 @@ export const ChatContainer = forwardRef<ChatContainerRef, ChatContainerProps>(fu
 
         {/* Screen reader loading announcement */}
         <div aria-live="assertive" style={{ position: 'absolute', left: '-9999px' }}>
-          {isLoading && 'AI is thinking. Please wait.'}
+          {connectionStatus === 'reconnecting' && 'Connection lost. Reconnecting to the agent.'}
+          {connectionStatus !== 'reconnecting' && isLoading && 'AI is thinking. Please wait.'}
         </div>
       </div>
 
