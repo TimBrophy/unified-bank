@@ -150,6 +150,14 @@ class OmniEmbedder:
         data_uri = _bytes_to_data_uri(raw, content_type)
         return self._call_eis([{"content": [{"type": "image", "format": "base64", "value": data_uri}]}])
 
+    def embed_video_bytes(self, raw: bytes, content_type: str) -> list[float]:
+        """Embed pre-read video bytes. No caching — caller owns the bytes lifecycle.
+
+        If you have the source URL, prefer embed_video_url for caching.
+        """
+        data_uri = _bytes_to_data_uri(raw, content_type)
+        return self._call_eis([{"content": [{"type": "video", "format": "base64", "value": data_uri}]}])
+
     def embed_video_url(self, url: str) -> list[float]:
         """Download video URL → base64 → embed.
 
