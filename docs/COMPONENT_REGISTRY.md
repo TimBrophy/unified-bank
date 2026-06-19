@@ -98,6 +98,14 @@
 | DeliveryZoneLayer | `components/geo/DeliveryZoneLayer.tsx` | Working | Delivery zone polygon data extraction |
 | VectorTileLayer | `components/geo/VectorTileLayer.tsx` | Working | Info badge for Mapbox-only vector tile mode |
 
+### Media (`components/media/`)
+
+| Component | Path | Status | Notes |
+|-----------|------|--------|-------|
+| VideoPlayer | `components/media/VideoPlayer.tsx` | Working | Native `<video>` with optional segment timeline, static transcript panel; `transcriptUrl` accepted as v2 hook for WebVTT sync |
+| MediaResultCard | `components/media/MediaResultCard.tsx` | Working | Horizontal card for VIDEO/PICTURE/AUDIO/STORY results; thumbnail with play overlay, content-type badge, excerpt (supports `<em>` highlights), Find similar + expand actions |
+| MediaDetailFlyout | `components/media/MediaDetailFlyout.tsx` | Working | EuiFlyout for media detail — video player or full image + description list metadata; size="l" for video/picture |
+
 ### Common (`components/common/`)
 
 | Component | Path | Status | Notes |
