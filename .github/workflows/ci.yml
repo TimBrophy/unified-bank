@@ -81,6 +81,29 @@ jobs:
         working-directory: backend
         run: pytest -v
 
+  microservices:
+    name: Microservices Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: services/requirements-test.txt
+
+      - name: Install dependencies
+        working-directory: services
+        run: pip install -r requirements-test.txt
+
+      - name: Run microservice unit tests
+        working-directory: services
+        run: pytest -v
+
   template-integrity:
     name: Template Integrity
     runs-on: ubuntu-latest

@@ -27,7 +27,6 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy application code
 COPY app/ ./app/
 COPY run.py .
-COPY config.py . 2>/dev/null || :
 
 # Set environment variables
 ENV PYTHONPATH=/app

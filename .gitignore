@@ -123,3 +123,4 @@ backend/spike_*.py
 !.cursor/rules/
 !.cursor/commands/
 !.cursor/skills/
+.elastic-credentials

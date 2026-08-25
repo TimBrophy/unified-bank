@@ -22,11 +22,105 @@ services:
     environment:
       - PORT=8000
       - HOST=0.0.0.0
-      # CORS needed for browser-to-backend calls if direct
       - CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_SERVICE_NAME=unified-bank-backend
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+    depends_on:
+      - otel-collector
+    restart: always
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.105.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    env_file:
+      - ./backend/.env
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP (browser SDK)
+    restart: always
+
+  core-banking-api:
+    build:
+      context: ./services/core-banking-api
+      dockerfile: Dockerfile
+    environment:
+      - SERVICE_NAME=core-banking-api
+      - SERVICE_VERSION=1.0.0
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+      - PORT=8001
+    depends_on:
+      - otel-collector
+    restart: always
+
+  payment-processor:
+    build:
+      context: ./services/payment-processor
+      dockerfile: Dockerfile
+    environment:
+      - SERVICE_NAME=payment-processor
+      - SERVICE_VERSION=1.0.0
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+      - PORT=8002
+      - CORE_BANKING_URL=http://core-banking-api:8001
+    depends_on:
+      - otel-collector
+      - core-banking-api
+    restart: always
+
+  card-auth-service:
+    build:
+      context: ./services/card-auth-service
+      dockerfile: Dockerfile
+    environment:
+      - SERVICE_NAME=card-auth-service
+      - SERVICE_VERSION=1.0.0
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+      - PORT=8003
+      - PAYMENT_PROCESSOR_URL=http://payment-processor:8002
+    depends_on:
+      - otel-collector
+      - payment-processor
+    restart: always
+
+  customer-portal:
+    build:
+      context: ./services/customer-portal
+      dockerfile: Dockerfile
+    environment:
+      - SERVICE_NAME=customer-portal
+      - SERVICE_VERSION=1.0.0
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+      - PORT=8004
+      - CORE_BANKING_URL=http://core-banking-api:8001
+    depends_on:
+      - otel-collector
+      - core-banking-api
+    restart: always
+
+  fraud-detection-gateway:
+    build:
+      context: ./services/fraud-detection-gateway
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend/.env
+    environment:
+      - SERVICE_NAME=fraud-detection-gateway
+      - SERVICE_VERSION=1.0.0
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=unified-bank
+      - PORT=8005
+      - AML_ALERTS_INDEX=aml-alerts
+    depends_on:
+      - otel-collector
     restart: always
 
 networks:
   default:
     driver: bridge
-

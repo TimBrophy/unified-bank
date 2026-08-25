@@ -1,0 +1,290 @@
+#!/bin/bash
+
+# =============================================================================
+# Unified Bank Demo — Lifecycle Management Script
+# =============================================================================
+# Usage:
+#   ./demo up           - Build images and start all services
+#   ./demo down         - Stop all services (preserves Cloud project)
+#   ./demo restart      - Restart all services
+#   ./demo status       - Show what's running
+#   ./demo logs [svc]   - Tail logs (all services, or one specific service)
+#   ./demo destroy      - ⚠️  Stop everything AND delete the Cloud project
+#   ./demo open         - Open Kibana and fraud UI in browser
+# =============================================================================
+
+set -euo pipefail
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+DIM='\033[2m'
+BOLD='\033[1m'
+NC='\033[0m'
+
+MANAGE_SCRIPT="/Users/timbro/.claude/plugins/cache/elastic-agent-skills/elastic-cloud/0.2.4/skills/manage-project/scripts/manage-project.py"
+CLOUD_ENV=".secrets/cloud.env"
+ELASTIC_CREDS=".elastic-credentials"
+
+# =============================================================================
+# Helpers
+# =============================================================================
+
+log()    { echo -e "${BLUE}${BOLD}$*${NC}"; }
+ok()     { echo -e "${GREEN}✓ $*${NC}"; }
+warn()   { echo -e "${YELLOW}⚠  $*${NC}"; }
+fail()   { echo -e "${RED}✗ $*${NC}"; }
+dim()    { echo -e "${DIM}$*${NC}"; }
+
+load_cloud_key() {
+    if [ -f "$CLOUD_ENV" ]; then
+        export EC_API_KEY
+        EC_API_KEY=$(grep -m1 'EC_API_KEY' "$CLOUD_ENV" | cut -d= -f2-)
+    fi
+}
+
+kibana_url() {
+    grep -m1 'KIBANA_URL' backend/.env 2>/dev/null | cut -d= -f2- || echo ""
+}
+
+project_id() {
+    # Extract project ID from the Cloud ID or .elastic-credentials
+    if [ -f "$ELASTIC_CREDS" ]; then
+        grep -A1 '\[unified-bank\]' "$ELASTIC_CREDS" 2>/dev/null | grep 'project_id' | cut -d= -f2- | tr -d ' ' || true
+    fi
+}
+
+ensure_otel_api_key() {
+    # Skip if already set
+    if grep -q 'ELASTIC_OTEL_API_KEY=' backend/.env 2>/dev/null && \
+       [ -n "$(grep -m1 'ELASTIC_OTEL_API_KEY=' backend/.env | cut -d= -f2-)" ]; then
+        ok "OTel API key already present in backend/.env"
+        return
+    fi
+
+    log "Generating OTel ingest API key via Elasticsearch..."
+
+    load_cloud_key
+    if [ -z "${EC_API_KEY:-}" ]; then
+        warn "EC_API_KEY not found — skipping OTel key generation (set it in $CLOUD_ENV)"
+        return
+    fi
+
+    local creds
+    creds=$(python3 "$MANAGE_SCRIPT" load-credentials --name "unified-bank" --include-admin 2>/dev/null) || true
+    eval "$creds" 2>/dev/null || true
+
+    if [ -z "${ELASTICSEARCH_URL:-}" ] || [ -z "${ELASTICSEARCH_USERNAME:-}" ]; then
+        warn "Could not load cluster credentials — skipping OTel key generation"
+        return
+    fi
+
+    local result encoded
+    result=$(curl -s -X POST "${ELASTICSEARCH_URL}/_security/api_key" \
+      -u "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" \
+      -H "Content-Type: application/json" \
+      -d '{
+        "name": "unified-bank-otel-ingest",
+        "role_descriptors": {
+          "apm_writer": {
+            "cluster": ["monitor"],
+            "index": [
+              {
+                "names": ["traces-apm*", "metrics-apm*", "logs-apm*", "apm-*", ".apm-*"],
+                "privileges": ["write", "create_index", "auto_configure"]
+              }
+            ],
+            "applications": [
+              {
+                "application": "apm",
+                "privileges": ["sourcemap:write", "event:write", "config_agent:read"],
+                "resources": ["*"]
+              }
+            ]
+          }
+        }
+      }')
+
+    encoded=$(echo "$result" | python3 -c "import sys,json; r=json.load(sys.stdin); print(r.get('encoded',''))" 2>/dev/null)
+
+    if [ -z "$encoded" ]; then
+        warn "Failed to generate OTel API key — traces will not reach Elastic"
+        return
+    fi
+
+    # Append to backend/.env
+    local ingest_url
+    ingest_url=$(grep -m1 'INGEST_URL' backend/.env 2>/dev/null | cut -d= -f2-)
+    echo "ELASTIC_OTEL_API_KEY=${encoded}" >> backend/.env
+    [ -n "$ingest_url" ] && echo "ELASTIC_OTLP_ENDPOINT=${ingest_url}" >> backend/.env
+    ok "OTel API key generated and saved to backend/.env"
+}
+
+# =============================================================================
+# Commands
+# =============================================================================
+
+cmd_up() {
+    log "Building and starting Unified Bank demo stack..."
+    echo ""
+
+    if [ ! -f backend/.env ]; then
+        fail "backend/.env not found — run ./setup.sh or re-provision the Cloud project first"
+        exit 1
+    fi
+
+    ensure_otel_api_key
+
+    docker compose up --build -d
+
+    echo ""
+    ok "All services started"
+    echo ""
+    dim "  Fraud UI:   http://localhost:3000"
+    dim "  Backend:    http://localhost:8000"
+    dim "  Kibana:     $(kibana_url)"
+    echo ""
+    dim "Run './demo status' to check health, './demo logs' to tail output."
+}
+
+cmd_down() {
+    log "Stopping all demo services..."
+    docker compose down
+    ok "Services stopped (Cloud project preserved)"
+}
+
+cmd_restart() {
+    log "Restarting all demo services..."
+    docker compose restart
+    ok "Services restarted"
+}
+
+cmd_status() {
+    log "Demo stack status"
+    echo ""
+
+    # Docker services
+    echo -e "${BOLD}Docker services:${NC}"
+    docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}" 2>/dev/null || \
+        docker ps --filter "name=unified-bank" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+    echo ""
+
+    # Elastic Cloud
+    echo -e "${BOLD}Elastic Cloud:${NC}"
+    local kb_url
+    kb_url=$(kibana_url)
+    if [ -n "$kb_url" ]; then
+        ok "Project provisioned"
+        dim "  Kibana:         $kb_url"
+        dim "  Elasticsearch:  $(grep -m1 'ELASTICSEARCH_URL' backend/.env 2>/dev/null | cut -d= -f2- || echo 'unknown')"
+        dim "  APM:            $(grep -m1 'APM_URL' backend/.env 2>/dev/null | cut -d= -f2- || echo 'unknown')"
+    else
+        warn "backend/.env not found — Cloud project may not be provisioned"
+    fi
+}
+
+cmd_logs() {
+    local svc="${1:-}"
+    if [ -n "$svc" ]; then
+        log "Tailing logs for: $svc"
+        docker compose logs -f "$svc"
+    else
+        log "Tailing logs for all services (Ctrl+C to stop)..."
+        docker compose logs -f
+    fi
+}
+
+cmd_open() {
+    local fraud_ui="http://localhost:3000"
+    local kb_url
+    kb_url=$(kibana_url)
+
+    log "Opening demo URLs..."
+    open "$fraud_ui" 2>/dev/null || xdg-open "$fraud_ui" 2>/dev/null || echo "Fraud UI: $fraud_ui"
+    if [ -n "$kb_url" ]; then
+        open "$kb_url" 2>/dev/null || xdg-open "$kb_url" 2>/dev/null || echo "Kibana: $kb_url"
+    fi
+}
+
+cmd_destroy() {
+    echo ""
+    echo -e "${RED}${BOLD}⚠️  DESTROY — this will:${NC}"
+    echo -e "${RED}  • Stop and remove all Docker containers${NC}"
+    echo -e "${RED}  • Delete the Elastic Cloud Serverless project 'unified-bank'${NC}"
+    echo -e "${RED}  • Remove backend/.env and .elastic-credentials${NC}"
+    echo ""
+    read -r -p "Type 'destroy' to confirm: " confirm
+    if [ "$confirm" != "destroy" ]; then
+        warn "Aborted"
+        exit 0
+    fi
+
+    echo ""
+    log "Stopping Docker services..."
+    docker compose down -v --remove-orphans 2>/dev/null || true
+    ok "Docker stack removed"
+
+    log "Deleting Elastic Cloud project 'unified-bank'..."
+    load_cloud_key
+    if [ -z "${EC_API_KEY:-}" ]; then
+        warn "EC_API_KEY not found in $CLOUD_ENV — skipping Cloud project deletion"
+    elif [ ! -f "$MANAGE_SCRIPT" ]; then
+        warn "manage-project.py not found — delete the project manually at cloud.elastic.co"
+    else
+        local pid
+        pid=$(python3 "$MANAGE_SCRIPT" get --name "unified-bank" 2>/dev/null | \
+              python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('id',''))" 2>/dev/null || true)
+
+        if [ -n "$pid" ]; then
+            python3 "$MANAGE_SCRIPT" delete --type observability --id "$pid" --confirm 2>/dev/null && \
+                ok "Cloud project deleted (ID: $pid)" || \
+                warn "Cloud project deletion failed — check cloud.elastic.co"
+        else
+            warn "Could not find project ID — delete manually at cloud.elastic.co"
+        fi
+    fi
+
+    log "Cleaning up local credential files..."
+    rm -f backend/.env "$ELASTIC_CREDS"
+    ok "Local credentials removed"
+
+    echo ""
+    ok "Destroy complete. Run './setup.sh' to reprovision."
+}
+
+# =============================================================================
+# Entrypoint
+# =============================================================================
+
+COMMAND="${1:-help}"
+shift || true
+
+case "$COMMAND" in
+    up)       cmd_up ;;
+    down)     cmd_down ;;
+    restart)  cmd_restart ;;
+    status)   cmd_status ;;
+    logs)     cmd_logs "${1:-}" ;;
+    open)     cmd_open ;;
+    destroy)  cmd_destroy ;;
+    help|--help|-h)
+        echo ""
+        echo -e "${BOLD}Unified Bank Demo — Lifecycle Script${NC}"
+        echo ""
+        echo "  ./demo up           Build images and start all 8 services"
+        echo "  ./demo down         Stop services (Cloud project preserved)"
+        echo "  ./demo restart      Restart all services"
+        echo "  ./demo status       Show Docker + Cloud status"
+        echo "  ./demo logs [svc]   Tail logs (all or one service)"
+        echo "  ./demo open         Open Kibana + Fraud UI in browser"
+        echo "  ./demo destroy      ⚠️  Stop everything + delete Cloud project"
+        echo ""
+        ;;
+    *)
+        fail "Unknown command: $COMMAND"
+        echo "Run './demo help' for usage."
+        exit 1
+        ;;
+esac
